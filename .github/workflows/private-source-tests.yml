@@ -36,4 +36,4 @@ jobs:
       - name: Run Python unit tests
         run: PYTHONPATH=private-source/src python -m unittest discover -s private-source/tests -v
       - name: Run wallet monitor regression tests
-        run:  ode --test private-source/cloudflare/market-scheduler/tests/wallet_monitor.test.mjs
+        run: node --test private-source/cloudflare/market-scheduler/tests/wallet_monitor.test.mjs
