@@ -10,7 +10,7 @@ on:
       ref:
         description: Branch, tag, or commit SHA in the private source repository
         required: true
-        default: ff145a077b51a02b39c1491b6aacfb82b0650d0b
+        default: fe2834896509ab5fe29687cd3439e676767023be
         type: string
 permissions:
   contents: read
@@ -26,7 +26,7 @@ jobs:
         env:
           SOURCE_REPOSITORY: ${{ vars.ABH_SOURCE_REPOSITORY }}
           SOURCE_TOKEN: ${{ secrets.ABH_SOURCE_READ_TOKEN }}
-          SOURCE_REF: ${{ inputs.ref || 'ff145a077b51a02b39c1491b6aacfb82b0650d0b' }}
+          SOURCE_REF: ${{ inputs.ref || 'fe2834896509ab5fe29687cd3439e676767023be' }}
         run: |
           test -n "$SOURCE_REPOSITORY" || { echo '::error::Set repository variable ABH_SOURCE_REPOSITORY'; exit 1; }
           test -n "$SOURCE_TOKEN" || { echo '::error::Add repository secret ABH_SOURCE_READ_TOKEN'; exit 1; }
@@ -35,7 +35,7 @@ jobs:
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: ${{ vars.ABH_SOURCE_REPOSITORY }}
-          ref: ${{ inputs.ref || 'ff145a077b51a02b39c1491b6aacfb82b0650d0b' }}
+          ref: ${{ inputs.ref || 'fe2834896509ab5fe29687cd3439e676767023be' }}
           token: ${{ secrets.ABH_SOURCE_READ_TOKEN }}
           path: private-source
           persist-credentials: false
@@ -44,7 +44,7 @@ jobs:
         working-directory: private-source
         run: |
           echo "Private source revision: $(git rev-parse HEAD)"
-          test "$(git rev-parse HEAD)" = "${{ inputs.ref || 'ff145a077b51a02b39c1491b6aacfb82b0650d0b' }}"
+          test "$(git rev-parse HEAD)" = "${{ inputs.ref || 'fe2834896509ab5fe29687cd3439e676767023be' }}"
       - name: Set up Python
         uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
@@ -65,5 +65,7 @@ jobs:
         uses: actions/setup-node@1a4442cacd436585916779262731d5b162bc6ec7
         with:
           node-version: "22"
+      - name: Run queue scheduler tests
+        run: node --test private-source/cloudflare/queue-scheduler/tests/queue_scheduler.test.mjs
       - name: Run market scheduler core tests
         run: node --test private-source/cloudflare/market-scheduler/tests/market_core.test.mjs
