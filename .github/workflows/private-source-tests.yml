@@ -65,5 +65,5 @@ jobs:
         uses: actions/setup-node@1a4442cacd436585916779262731d5b162bc6ec7
         with:
           node-version: "22"
-      - name: Run wallet monitor regression tests
-        run: node --test private-source/cloudflare/market-scheduler/tests/wallet_monitor.test.mjs
+      - name: Run market scheduler core tests
+        run: node --test private-source/cloudflare/market-scheduler/tests/market_core.test.mjs
