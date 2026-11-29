@@ -10,7 +10,7 @@ on:
       ref:
         description: Branch, tag, or commit SHA in the private source repository
         required: true
-        default: 0fcd9d38e88580e9091cfb23a9d3e23a5e4e0aad
+        default: ff145a077b51a02b39c1491b6aacfb82b0650d0b
         type: string
 permissions:
   contents: read
@@ -26,7 +26,7 @@ jobs:
         env:
           SOURCE_REPOSITORY: ${{ vars.ABH_SOURCE_REPOSITORY }}
           SOURCE_TOKEN: ${{ secrets.ABH_SOURCE_READ_TOKEN }}
-          SOURCE_REF: ${{ inputs.ref || '0fcd9d38e88580e9091cfb23a9d3e23a5e4e0aad' }}
+          SOURCE_REF: ${{ inputs.ref || 'ff145a077b51a02b39c1491b6aacfb82b0650d0b' }}
         run: |
           test -n "$SOURCE_REPOSITORY" || { echo '::error::Set repository variable ABH_SOURCE_REPOSITORY'; exit 1; }
           test -n "$SOURCE_TOKEN" || { echo '::error::Add repository secret ABH_SOURCE_READ_TOKEN'; exit 1; }
@@ -35,7 +35,7 @@ jobs:
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: ${{ vars.ABH_SOURCE_REPOSITORY }}
-          ref: ${{ inputs.ref || '0fcd9d38e88580e9091cfb23a9d3e23a5e4e0aad' }}
+          ref: ${{ inputs.ref || 'ff145a077b51a02b39c1491b6aacfb82b0650d0b' }}
           token: ${{ secrets.ABH_SOURCE_READ_TOKEN }}
           path: private-source
           persist-credentials: false
@@ -44,7 +44,7 @@ jobs:
         working-directory: private-source
         run: |
           echo "Private source revision: $(git rev-parse HEAD)"
-          test "$(git rev-parse HEAD)" = "${{ inputs.ref || '0fcd9d38e88580e9091cfb23a9d3e23a5e4e0aad' }}"
+          test "$(git rev-parse HEAD)" = "${{ inputs.ref || 'ff145a077b51a02b39c1491b6aacfb82b0650d0b' }}"
       - name: Set up Python
         uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
