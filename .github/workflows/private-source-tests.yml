@@ -65,7 +65,7 @@ jobs:
         working-directory: private-source/cloudflare/python-scout
         env:
           PYTHONPATH: src:../../src
-        run: python -m unittest tests.test_queue_health -v
+        run: python -m unittest discover -s tests -p test_queue_health.py -v
       - name: Set up Node.js
         uses: actions/setup-node@1a4442cacd436585916779262731d5b162bc6ec7
         with:
