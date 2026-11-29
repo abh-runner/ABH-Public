@@ -1,0 +1,39 @@
+name: Private source tests on public runner
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Branch, tag, or commit SHA in the private source repository
+        required: true
+        default: main
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: private-source-tests
+  cancel-in-progress: false
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check private source connection settings
+        env:
+          SOURCE_REPOSITORY: ${{ vars.ABH_SOURCE_REPOSITORY }}
+          SOURCE_TOKEN: ${{ secrets.ABH_SOURCE_READ_TOKEN }}
+        run: |
+          test -n "$SOURCE_REPOSITORY" || { echo '::error::Set repository variable ABH_SOURCE_REPOSITORY'; exit 1; }
+          test -n "$SOURCE_TOKEN" || { echo '::error::Add repository secret ABH_SOURCE_READ_TOKEN'; exit 1; }
+      - name: Checkout private source (read-only token)
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: ${{ vars.ABH_SOURCE_REPOSITORY }}
+          ref: ${{ inputs.ref }}
+          token: ${{ secrets.ABH_SOURCE_READ_TOKEN }}
+          path: private-source
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Run Python unit tests
+        run: PYTHONPATH=private-source/src python -m unittest discover -s private-source/tests -v
+      - name: Run wallet monitor regression tests
+        run:  ode --test private-source/cloudflare/market-scheduler/tests/wallet_monitor.test.mjs
