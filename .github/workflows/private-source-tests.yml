@@ -10,7 +10,7 @@ on:
       ref:
         description: Full 40-character commit SHA in the private source repository
         required: true
-        default: 80c8beddd65b69516546c43a867ab526839bf8ab
+        default: 98acfcb1ba635ee1828608440091af169502a437
         type: string
 permissions:
   contents: read
@@ -26,7 +26,7 @@ jobs:
         env:
           SOURCE_REPOSITORY: ${{ vars.ABH_SOURCE_REPOSITORY }}
           SOURCE_TOKEN: ${{ secrets.ABH_SOURCE_READ_TOKEN }}
-          SOURCE_REF: ${{ inputs.ref || '80c8beddd65b69516546c43a867ab526839bf8ab' }}
+          SOURCE_REF: ${{ inputs.ref || '98acfcb1ba635ee1828608440091af169502a437' }}
         run: |
           test -n "$SOURCE_REPOSITORY" || { echo '::error::Set repository variable ABH_SOURCE_REPOSITORY'; exit 1; }
           test -n "$SOURCE_TOKEN" || { echo '::error::Add repository secret ABH_SOURCE_READ_TOKEN'; exit 1; }
@@ -35,7 +35,7 @@ jobs:
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: ${{ vars.ABH_SOURCE_REPOSITORY }}
-          ref: ${{ inputs.ref || '80c8beddd65b69516546c43a867ab526839bf8ab' }}
+          ref: ${{ inputs.ref || '98acfcb1ba635ee1828608440091af169502a437' }}
           token: ${{ secrets.ABH_SOURCE_READ_TOKEN }}
           path: private-source
           persist-credentials: false
@@ -43,7 +43,7 @@ jobs:
       - name: Record exact private source revision
         working-directory: private-source
         env:
-          EXPECTED_SOURCE_REF: ${{ inputs.ref || '80c8beddd65b69516546c43a867ab526839bf8ab' }}
+          EXPECTED_SOURCE_REF: ${{ inputs.ref || '98acfcb1ba635ee1828608440091af169502a437' }}
         run: |
           ACTUAL_SOURCE_REF="$(git rev-parse HEAD)"
           printf 'Private source revision: %s\n' "$ACTUAL_SOURCE_REF"
