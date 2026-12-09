@@ -10,7 +10,7 @@ on:
       ref:
         description: Branch, tag, or commit SHA in the private source repository
         required: true
-        default: 8debbd083cabbe656376d909f9ce30ce0fdecb9b
+        default: 107d42ba65a2138beb492ef2ae5213f2a119c20d
         type: string
 permissions:
   contents: read
@@ -26,7 +26,7 @@ jobs:
         env:
           SOURCE_REPOSITORY: ${{ vars.ABH_SOURCE_REPOSITORY }}
           SOURCE_TOKEN: ${{ secrets.ABH_SOURCE_READ_TOKEN }}
-          SOURCE_REF: ${{ inputs.ref || '8debbd083cabbe656376d909f9ce30ce0fdecb9b' }}
+          SOURCE_REF: ${{ inputs.ref || '107d42ba65a2138beb492ef2ae5213f2a119c20d' }}
         run: |
           test -n "$SOURCE_REPOSITORY" || { echo '::error::Set repository variable ABH_SOURCE_REPOSITORY'; exit 1; }
           test -n "$SOURCE_TOKEN" || { echo '::error::Add repository secret ABH_SOURCE_READ_TOKEN'; exit 1; }
@@ -35,7 +35,7 @@ jobs:
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: ${{ vars.ABH_SOURCE_REPOSITORY }}
-          ref: ${{ inputs.ref || '8debbd083cabbe656376d909f9ce30ce0fdecb9b' }}
+          ref: ${{ inputs.ref || '107d42ba65a2138beb492ef2ae5213f2a119c20d' }}
           token: ${{ secrets.ABH_SOURCE_READ_TOKEN }}
           path: private-source
           persist-credentials: false
@@ -44,7 +44,7 @@ jobs:
         working-directory: private-source
         run: |
           echo "Private source revision: $(git rev-parse HEAD)"
-          test "$(git rev-parse HEAD)" = "${{ inputs.ref || '8debbd083cabbe656376d909f9ce30ce0fdecb9b' }}"
+          test "$(git rev-parse HEAD)" = "${{ inputs.ref || '107d42ba65a2138beb492ef2ae5213f2a119c20d' }}"
       - name: Checkout target branch workflow fixture
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -91,3 +91,5 @@ jobs:
         run: node --test private-source/cloudflare/market-scheduler/tests/market_core.test.mjs
       - name: Run Taskmarket escrow verifier tests
         run: node --test private-source/cloudflare/market-scheduler/tests/taskmarket_escrow_verifier.test.mjs
+      - name: Run wallet monitor tests
+        run: node --test private-source/cloudflare/market-scheduler/tests/wallet_monitor.test.mjs
