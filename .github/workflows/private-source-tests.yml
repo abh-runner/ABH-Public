@@ -67,9 +67,10 @@ jobs:
         working-directory: private-source
         run: python -m pip install .
       - name: Run core Python unit tests
+        working-directory: private-source
         env:
-          PYTHONPATH: private-source/src
-        run: python -m unittest discover -s private-source/tests -v
+          PYTHONPATH: src
+        run: python -m unittest discover -s tests -v
       - name: Run Cloudflare Scout Python tests
         working-directory: private-source/cloudflare/python-scout
         env:
