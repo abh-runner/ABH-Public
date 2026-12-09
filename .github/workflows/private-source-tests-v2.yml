@@ -1,0 +1,93 @@
+name: Private source tests on public runner v2
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Branch, tag, or commit SHA in the private source repository
+        required: true
+        default: 107d42ba65a2138beb492ef2ae5213f2a119c20d
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: private-source-tests
+  cancel-in-progress: false
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Check private source connection settings
+        env:
+          SOURCE_REPOSITORY: ${{ vars.ABH_SOURCE_REPOSITORY }}
+          SOURCE_TOKEN: ${{ secrets.ABH_SOURCE_READ_TOKEN }}
+          SOURCE_REF: ${{ inputs.ref || '107d42ba65a2138beb492ef2ae5213f2a119c20d' }}
+        run: |
+          test -n "$SOURCE_REPOSITORY" || { echo '::error::Set repository variable ABH_SOURCE_REPOSITORY'; exit 1; }
+          test -n "$SOURCE_TOKEN" || { echo '::error::Add repository secret ABH_SOURCE_READ_TOKEN'; exit 1; }
+          test -n "$SOURCE_REF" || { echo '::error::Private source ref is empty'; exit 1; }
+      - name: Checkout private source (read-only token)
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: ${{ vars.ABH_SOURCE_REPOSITORY }}
+          ref: ${{ inputs.ref || '107d42ba65a2138beb492ef2ae5213f2a119c20d' }}
+          token: ${{ secrets.ABH_SOURCE_READ_TOKEN }}
+          path: private-source
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Record exact private source revision
+        working-directory: private-source
+        run: |
+          echo "Private source revision: $(git rev-parse HEAD)"
+          test "$(git rev-parse HEAD)" = "${{ inputs.ref || '107d42ba65a2138beb492ef2ae5213f2a119c20d' }}"
+      - name: Checkout target branch workflow fixture
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: ${{ vars.ABH_SOURCE_REPOSITORY }}
+          ref: main
+          token: ${{ secrets.ABH_SOURCE_READ_TOKEN }}
+          path: private-base
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Provide unchanged base workflow to head-only test checkout
+        run: |
+          test -f private-base/.github/workflows/abh-problem-lead-discovery.yml || { echo '::error::Target branch workflow fixture is missing'; exit 1; }
+          mkdir -p private-source/.github/workflows
+          cp private-base/.github/workflows/abh-problem-lead-discovery.yml private-source/.github/workflows/abh-problem-lead-discovery.yml
+      - name: Set up Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: "3.12"
+      - name: Install private project
+        working-directory: private-source
+        run: python -m pip install .
+      - name: Run core Python unit tests
+        working-directory: private-source
+        env:
+          PYTHONPATH: src
+        run: python -m unittest discover -s tests -v
+      - name: Run Cloudflare Scout Python tests
+        working-directory: private-source/cloudflare/python-scout
+        env:
+          PYTHONPATH: src:../../src
+        run: python -m unittest discover -s tests -v
+      - name: Run queue health tests
+        working-directory: private-source/cloudflare/python-scout
+        env:
+          PYTHONPATH: src:../../src
+        run: python -m unittest discover -s tests -p test_queue_health.py -v
+      - name: Set up Node.js
+        uses: actions/setup-node@1a4442cacd436585916779262731d5b162bc6ec7
+        with:
+          node-version: "22"
+      - name: Run queue scheduler tests
+        run: node --test private-source/cloudflare/queue-scheduler/tests/queue_scheduler.test.mjs
+      - name: Run market scheduler core tests
+        run: node --test private-source/cloudflare/market-scheduler/tests/market_core.test.mjs
+      - name: Run Taskmarket escrow verifier tests
+        run: node --test private-source/cloudflare/market-scheduler/tests/taskmarket_escrow_verifier.test.mjs
+      - name: Run wallet monitor tests
+        run: node --test private-source/cloudflare/market-scheduler/tests/wallet_monitor.test.mjs
