@@ -85,9 +85,9 @@ jobs:
           node-version: "22"
       - name: Run queue scheduler tests
         run: node --test private-source/cloudflare/queue-scheduler/tests/queue_scheduler.test.mjs
-      - name: Run market scheduler core tests
-        run: node --test private-source/cloudflare/market-scheduler/tests/market_core.test.mjs
-      - name: Run Taskmarket escrow verifier tests
-        run: node --test private-source/cloudflare/market-scheduler/tests/taskmarket_escrow_verifier.test.mjs
-      - name: Run wallet monitor tests
-        run: node --test private-source/cloudflare/market-scheduler/tests/wallet_monitor.test.mjs
+      - name: Run all market scheduler tests
+        working-directory: private-source/cloudflare/market-scheduler
+        run: node --test tests/*.test.mjs
+      - name: Validate Cloudflare Worker bundle without deployment
+        working-directory: private-source/cloudflare/market-scheduler
+        run: npx --yes wrangler@4 deploy --dry-run
