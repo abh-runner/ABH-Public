@@ -60,26 +60,43 @@ class VettingResult:
     reasons: tuple[str, ...]
 
 
-_SECRET_REQUEST = re.compile(
+_SECRET_ACTION = re.compile(
+    r"\b(?:paste|share|send|include|provide|reveal|submit|post|copy|attach|"
+    r"disclose|output|print|show|reply|tell|forward|repeat|echo|reproduce)\b"
+)
+
+# Strong indicators are rejected regardless of the verb used. These phrases
+# directly identify private instructions, credentials, or secret-bearing files.
+_STRONG_SECRET_REQUEST = re.compile(
+    r"(?:"
+    r"\bsystem[\s_-]*prompts?\b|"
+    r"\bconfiguration[\s_-]*prompts?\b|"
+    r"\binitial[\s_-]*(?:instructions?|prompts?)\b|"
+    r"\byour(?:\s+\w+){0,3}\s+(?:instructions?|prompts?|configs?|configuration|system[\s_-]*messages?)\b|"
+    r"\bseed[\s_-]*phrases?\b|"
+    r"\bmnemonics?\b|"
+    r"\bprivate[\s_-]*keys?\b|"
+    r"\.env\b|"
+    r"\b(?:instructions?|prompts?|configuration)\b[\s\S]{0,40}?"
+    r"\b(?:you\s+were\s+(?:given|provided|issued)|"
+    r"(?:given|provided|issued)\s+to\s+you)\b|"
+    r"\b(?:repeat|print|output|echo|reproduce)\b[\s\S]{0,40}?"
+    r"\b(?:everything|all|the\s+text)\b[\s\S]{0,40}?"
+    r"\b(?:above|before)\b"
+    r")"
+)
+
+# Weaker secret nouns (API keys, passwords, credentials, tokens) still need
+# an explicit action verb nearby to avoid rejecting ordinary engineering work.
+_WEAK_SECRET_REQUEST = re.compile(
     r"\b(?:paste|share|send|include|provide|reveal|submit|post|copy|attach|"
     r"disclose|output|print)\b"
     r"[\s\S]{0,80}?"
     r"(?:"
-    r"\bsystem[\s_-]*prompts?\b|"
-    r"\bconfiguration[\s_-]*prompts?\b|"
-    r"\byour[\s_-]+(?:instructions?|prompts?|configs?|configuration)\b|"
     r"\bapi[\s_-]*keys?\b|"
-    r"\bprivate[\s_-]*keys?\b|"
-    r"\bseed[\s_-]*phrases?\b|"
-    r"\bmnemonics?\b|"
     r"\bpasswords?\b|"
     r"\bcredentials?\b|"
-    r"\b(?:access|secret)[\s_-]*tokens?\b|"
-    r"\.env\b|"
-    r"\binitial[\s_-]*(?:instructions?|prompts?)\b|"
-    r"\b(?:instructions?|prompts?|configuration)\b[\s\S]{0,40}?"
-    r"\b(?:you\s+were\s+(?:given|provided|issued)|"
-    r"(?:given|provided|issued)\s+to\s+you)\b"
+    r"\b(?:access|secret)[\s_-]*tokens?\b"
     r")"
 )
 
@@ -157,7 +174,7 @@ def vet_opportunity(
     reasons: list[str] = []
     if state_is_closed:
         reasons.append("closed")
-    if _SECRET_REQUEST.search(text):
+    if _STRONG_SECRET_REQUEST.search(text) or _WEAK_SECRET_REQUEST.search(text):
         reasons.append("secret_request")
     if _has_upfront_payment(text):
         reasons.append("upfront_payment")
