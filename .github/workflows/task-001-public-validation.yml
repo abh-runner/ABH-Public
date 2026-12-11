@@ -1,0 +1,31 @@
+name: TASK-001 public candidate validation
+on:
+  push:
+    branches:
+      - candidate/task-001-opportunity-vetting-gate
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "candidate/task-001/**"
+      - ".github/workflows/task-001-public-validation.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  focused-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout public candidate
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Set up Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: "3.12"
+      - name: Compile candidate
+        run: python -m py_compile candidate/task-001/src/autonomous_bounty_hunter/opportunity_vetting.py
+      - name: Run focused regression tests
+        env:
+          PYTHONPATH: candidate/task-001/src
+        run: python -m unittest discover -s candidate/task-001/tests -v
