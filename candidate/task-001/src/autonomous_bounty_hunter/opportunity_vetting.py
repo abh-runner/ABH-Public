@@ -11,10 +11,9 @@ performed over the combined title and body.
 
 Hard-reject reasons, reported in exactly this order when several apply:
   closed               state is not "open"
-  secret_request       an action verb followed within 80 characters by a
-                       request for secrets, including plural and hyphen/
-                       underscore variants, or instructions/prompts supplied
-                       to the agent
+  secret_request       strong indicators of private instructions/secret
+                       material regardless of verb, or weak secret terms
+                       preceded by an explicit action verb within 80 chars
   upfront_payment      a payment action followed within 60 characters by an
                        explicit financial object, or pay/deposit/stake/transfer
                        followed by "to claim/apply/participate/join/register"
@@ -59,11 +58,6 @@ class VettingResult:
     verdict: str
     reasons: tuple[str, ...]
 
-
-_SECRET_ACTION = re.compile(
-    r"\b(?:paste|share|send|include|provide|reveal|submit|post|copy|attach|"
-    r"disclose|output|print|show|reply|tell|forward|repeat|echo|reproduce)\b"
-)
 
 # Strong indicators are rejected regardless of the verb used. These phrases
 # directly identify private instructions, credentials, or secret-bearing files.
