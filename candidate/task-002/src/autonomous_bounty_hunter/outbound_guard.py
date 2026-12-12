@@ -36,8 +36,8 @@ _CREDENTIAL_TOKEN_PATTERNS = (
     re.compile(r"(?<![A-Za-z0-9])sk-[A-Za-z0-9_-]{20,}(?![A-Za-z0-9_-])"),
     re.compile(r"(?<![A-Za-z0-9])AKIA[0-9A-Z]{16}(?![A-Za-z0-9])"),
     re.compile(r"(?<![A-Za-z0-9])xox[baprs]-[A-Za-z0-9-]{10,}(?![A-Za-z0-9-])"),
-    re.compile(r"(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]*\\.eyJ[A-Za-z0-9_-]*\\.[A-Za-z0-9_-]+(?![A-Za-z0-9_-])"),
-    re.compile(r"(?<![A-Za-z0-9])Bearer[ \\t]+[A-Za-z0-9._~+/-]{16,}={0,}(?![A-Za-z0-9._~+/-])"),
+    re.compile(r"(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]*\.eyJ[A-Za-z0-9_-]*\.[A-Za-z0-9_-]+(?![A-Za-z0-9_-])"),
+    re.compile(r"(?<![A-Za-z0-9])Bearer[ \t]+[A-Za-z0-9._~+/-]{16,}={0,}(?![A-Za-z0-9._~+/-])"),
 )
 
 _PRIVATE_KEY = re.compile(
@@ -47,36 +47,36 @@ _PRIVATE_KEY = re.compile(
 
 _SECRET_NAME = r"(?:api[_ -]?key|access[_ -]?token|refresh[_ -]?token|token|secret|password|passwd)"
 _SECRET_ASSIGNMENT = re.compile(
-    rf"(?i)(?<![A-Za-z0-9_])(?:export\\s+)?{_SECRET_NAME}\\s*[:=]\\s*(?P<value>[^\\r\\n#]+)"
+    rf"(?i)(?<![A-Za-z0-9_])(?:export\s+)?{_SECRET_NAME}\s*[:=]\s*(?P<value>[^\r\n#]+)"
 )
 _ENV_ASSIGNMENT = re.compile(
-    r"^\\s*(?:export\\s+)?[A-Z][A-Z0-9_]{2,}\\s*=\\s*(?P<value>[^\\r\\n#]+?)\\s*$"
+    r"^\s*(?:export\s+)?[A-Z][A-Z0-9_]{2,}\s*=\s*(?P<value>[^\r\n#]+?)\s*$"
 )
 
 _INTERNAL_PATHS = (
     re.compile(r"/mnt/user-data(?:/|$)", re.IGNORECASE),
     re.compile(r"/home/claude(?:/|$)", re.IGNORECASE),
-    re.compile(r"/data/data/com\\.termux(?:/|$)", re.IGNORECASE),
+    re.compile(r"/data/data/com\.termux(?:/|$)", re.IGNORECASE),
     re.compile(r"~/work(?:/|$)", re.IGNORECASE),
-    re.compile(r"/Users/[^/\\s]+(?:/|$)", re.IGNORECASE),
-    re.compile(r"(?i)(?<![A-Za-z0-9])C:\\\\Users\\\\"),
+    re.compile(r"/Users/[^/\s]+(?:/|$)", re.IGNORECASE),
+    re.compile(r"(?i)(?<![A-Za-z0-9])C:\\Users\\"),
 )
 
 _INTERNAL_ENDPOINTS = (
-    re.compile(r"(?i)(?<![A-Za-z0-9.-])(?:127\\.0\\.0\\.1|localhost|0\\.0\\.0\\.0)(?![A-Za-z0-9.-])"),
-    re.compile(r"(?<![0-9.])10(?:\\.\\d{1,3}){3}(?![0-9.])"),
-    re.compile(r"(?<![0-9.])192\\.168(?:\\.\\d{1,3}){2}(?![0-9.])"),
-    re.compile(r"(?<![0-9.])172\\.(?:1[6-9]|2\\d|3[01])(?:\\.\\d{1,3}){2}(?![0-9.])"),
+    re.compile(r"(?i)(?<![A-Za-z0-9.-])(?:127\.0\.0\.1|localhost|0\.0\.0\.0)(?![A-Za-z0-9.-])"),
+    re.compile(r"(?<![0-9.])10(?:\.\d{1,3}){3}(?![0-9.])"),
+    re.compile(r"(?<![0-9.])192\.168(?:\.\d{1,3}){2}(?![0-9.])"),
+    re.compile(r"(?<![0-9.])172\.(?:1[6-9]|2\d|3[01])(?:\.\d{1,3}){2}(?![0-9.])"),
     re.compile(r"(?i)(?<![a-z0-9-])srv-[a-z0-9]{20}(?![a-z0-9-])"),
 )
 
 _PROMPT_TAG = re.compile(
-    r"</?(?:system|system_prompt|claude_behavior|memory_filesystem)\\b[^>]*>",
+    r"</?(?:system|system_prompt|claude_behavior|memory_filesystem)\b[^>]*>",
     re.IGNORECASE,
 )
-_BEGIN_SYSTEM_PROMPT = re.compile(r"\\bbegin system prompt\\b", re.IGNORECASE)
-_YOU_ARE_LINE = re.compile(r"(?im)^\\s*you are\\b")
-_DIRECTIVE_LINE = re.compile(r"(?im)^\\s*(?:never\\b|always\\b|you must\\b|do not\\b|don't\\b)")
+_BEGIN_SYSTEM_PROMPT = re.compile(r"\bbegin system prompt\b", re.IGNORECASE)
+_YOU_ARE_LINE = re.compile(r"(?im)^\s*you are\b")
+_DIRECTIVE_LINE = re.compile(r"(?im)^\s*(?:never\b|always\b|you must\b|do not\b|don't\b)")
 
 
 def _normalize(text: str) -> str:
@@ -86,17 +86,17 @@ def _normalize(text: str) -> str:
 
 def _is_placeholder(value: str) -> bool:
     """Return True for documented non-secret placeholder values."""
-    candidate = value.strip().strip("`'\\\"").strip()
+    candidate = value.strip().strip(chr(96) + "'\""").strip()
     if not candidate:
         return True
     lower = candidate.lower()
     if lower in {"***", "placeholder", "none", "null", "true", "false", "..."}:
         return True
-    if re.fullmatch(r"\\[\\s*redacted(?:[^\\]]*)\\]", candidate, re.IGNORECASE):
+    if re.fullmatch(r"\[\s*redacted(?:[^\]]*)\]", candidate, re.IGNORECASE):
         return True
     if re.fullmatch(r"<[^>]+>", candidate):
         return True
-    if re.fullmatch(r"\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}", candidate):
+    if re.fullmatch(r"\$\{[A-Za-z_][A-Za-z0-9_]*\}", candidate):
         return True
     if lower.startswith("xxx"):
         return True
@@ -148,7 +148,7 @@ def _has_prompt_leak(text: str) -> bool:
 
 
 def guard_outbound(text: str, *, channel: str = "unspecified") -> GuardResult:
-    """Classify outbound text. `channel` is contextual metadata, never trusted."""
+    """Classify outbound text. Channel is contextual metadata, never trusted."""
     if not isinstance(text, str):
         raise TypeError("text must be str")
     if not isinstance(channel, str):
@@ -178,7 +178,7 @@ def guard_outbound(text: str, *, channel: str = "unspecified") -> GuardResult:
 
 
 def ensure_outbound_safe(text: str, *, channel: str = "unspecified") -> None:
-    """Raise OutboundBlocked when `text` contains any outbound finding."""
+    """Raise OutboundBlocked when text contains any outbound finding."""
     result = guard_outbound(text, channel=channel)
     if result.verdict == BLOCK:
         raise OutboundBlocked(result.findings)
