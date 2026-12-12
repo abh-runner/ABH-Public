@@ -224,7 +224,7 @@ async def assess_github_competition(
             EvidenceStatus.PASS, (issue_url,), now.isoformat(),
             "issue_assigned_to_contributor",
         )
-        return CompetitionAssessment(True, listing_evidence, CompetitionStatus.COMPETED, evidence, 0, 0, True, 1)
+        return CompetitionAssessment(True, listing_evidence, CompetitionStatus.COMPETED, evidence, 0, 0, True, 0)
 
     pulls_base = f"https://api.github.com/repos/{owner}/{name}/pulls?state=all&sort=updated&direction=desc"
     pulls, pull_urls, pulls_complete = await _fetch_bounded_pages(fetcher, pulls_base)
