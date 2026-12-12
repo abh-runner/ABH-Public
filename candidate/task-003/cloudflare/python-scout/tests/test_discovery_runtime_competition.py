@@ -90,7 +90,7 @@ class DiscoveryRuntimeCompetitionTests(unittest.TestCase):
         self.assertEqual(len(calls), 2)
         self.assertEqual(store.gates[-1].name, "practical_availability")
         self.assertTrue(store.gates[-1].passed)
-        self.assertFalse(store.gates[-1].unknown)
+        self.assertFalse(store.gates[-1].blocked)
 
 
 if __name__ == "__main__":
