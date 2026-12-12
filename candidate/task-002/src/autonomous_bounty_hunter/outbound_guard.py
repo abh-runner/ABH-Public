@@ -37,6 +37,9 @@ _CREDENTIAL_TOKEN_PATTERNS = (
     re.compile(r"(?<![A-Za-z0-9])AKIA[0-9A-Z]{16}(?![A-Za-z0-9])"),
     re.compile(r"(?<![A-Za-z0-9])xox[baprs]-[A-Za-z0-9-]{10,}(?![A-Za-z0-9-])"),
     re.compile(r"(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]*\.eyJ[A-Za-z0-9_-]*\.[A-Za-z0-9_-]+(?![A-Za-z0-9_-])"),
+    re.compile(r"(?<![A-Za-z0-9_])npm_[A-Za-z0-9]{36}(?![A-Za-z0-9])"),
+    re.compile(r"(?<![A-Za-z0-9])AIza[A-Za-z0-9_-]{35}(?![A-Za-z0-9_-])"),
+    re.compile(r"(?<![A-Za-z0-9])(?:sk_(?:live|test)|rk_live)_[A-Za-z0-9]{24,}(?![A-Za-z0-9])"),
     re.compile(r"(?<![A-Za-z0-9])Bearer[ \t]+[A-Za-z0-9._~+/-]{16,}={0,}(?![A-Za-z0-9._~+/-])"),
 )
 
@@ -47,7 +50,10 @@ _PRIVATE_KEY = re.compile(
 
 _SECRET_NAME = r"(?:api[_ -]?key|access[_ -]?token|refresh[_ -]?token|token|secret|password|passwd)"
 _SECRET_ASSIGNMENT = re.compile(
-    rf"(?i)(?<![A-Za-z0-9_])(?:export\s+)?{_SECRET_NAME}\s*[:=]\s*(?P<value>[^\r\n#]+)"
+    rf"""(?i)(?<![A-Za-z0-9_])(?:export\s+)?["']?{_SECRET_NAME}["']?\s*[:=]\s*(?P<value>"[^"\r\n]*"|'[^'\r\n]*'|[^\r\n#]+)"""
+)
+_URL_USERINFO = re.compile(
+    r"(?i)\b[a-z][a-z0-9+.-]*://[^/\s:@]+:(?P<password>[^/@\s?#]+)@[^/\s?#]+"
 )
 _ENV_ASSIGNMENT = re.compile(
     r"^\s*(?:export\s+)?[A-Z][A-Z0-9_]{2,}\s*=\s*(?P<value>[^\r\n#]+?)\s*$"
@@ -63,7 +69,8 @@ _INTERNAL_PATHS = (
 )
 
 _INTERNAL_ENDPOINTS = (
-    re.compile(r"(?i)(?<![A-Za-z0-9.-])(?:127\.0\.0\.1|localhost|0\.0\.0\.0)(?![A-Za-z0-9.-])"),
+    re.compile(r"(?i)(?<![A-Za-z0-9.-])(?:127\.0\.0\.1|0\.0\.0\.0)(?![A-Za-z0-9.-])"),
+    re.compile(r"(?i)(?<![A-Za-z0-9.-])localhost(?=:\d{1,5}(?:[/?#\s]|$))"),
     re.compile(r"(?<![0-9.])10(?:\.\d{1,3}){3}(?![0-9.])"),
     re.compile(r"(?<![0-9.])192\.168(?:\.\d{1,3}){2}(?![0-9.])"),
     re.compile(r"(?<![0-9.])172\.(?:1[6-9]|2\d|3[01])(?:\.\d{1,3}){2}(?![0-9.])"),
@@ -100,7 +107,7 @@ def _is_placeholder(value: str) -> bool:
         return True
     if lower.startswith("xxx"):
         return True
-    if lower.startswith("your_"):
+    if lower.startswith("your"):
         return True
     if lower.startswith("changeme") or lower.startswith("change_me"):
         return True
@@ -110,7 +117,13 @@ def _is_placeholder(value: str) -> bool:
 
 
 def _has_credential_token(text: str) -> bool:
-    return any(pattern.search(text) for pattern in _CREDENTIAL_TOKEN_PATTERNS)
+    if any(pattern.search(text) for pattern in _CREDENTIAL_TOKEN_PATTERNS):
+        return True
+    for match in _URL_USERINFO.finditer(text):
+        password = match.group("password")
+        if not _is_placeholder(password) and password.lower() not in {"password", "pass", "secret"}:
+            return True
+    return False
 
 
 def _has_secret_assignment(text: str) -> bool:
