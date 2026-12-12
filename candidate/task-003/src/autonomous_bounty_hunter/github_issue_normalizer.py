@@ -28,9 +28,9 @@ class GitHubIssueCandidate:
     comments_count: int
     state: str
     assignees: tuple[str, ...]
-    author_login: str | None
     updated_at: datetime
     raw_content: bytes
+    author_login: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
