@@ -104,5 +104,58 @@ class OutboundGuardTests(unittest.TestCase):
             guard_outbound(None)  # type: ignore[arg-type]
 
 
+    def test_additional_provider_credential_formats_are_blocked(self):
+        npm_token = "npm_" + "aB12" * 9
+        google_key = "AIza" + "aB12" * 8 + "xyz"
+        stripe_keys = (
+            "sk_live_" + "aB12" * 6,
+            "sk_test_" + "bC23" * 6,
+            "rk_live_" + "cD34" * 6,
+        )
+        for token in (npm_token, google_key, *stripe_keys):
+            with self.subTest(prefix=token[:9]):
+                self.assertEqual(codes("credential: " + token), ("credential_token",))
+
+    def test_url_userinfo_passwords_are_blocked_but_placeholders_allowed(self):
+        secret_pw = "S3cret" + "Pw"
+        db_pw = "s3cret" + "pw"
+        unsafe_urls = (
+            "https://user:" + secret_pw + "@example.com/x",
+            "postgres://admin:" + db_pw + "@db.internal:5432/app",
+        )
+        for url in unsafe_urls:
+            with self.subTest(url=url.split("@")[0].split(":")[0]):
+                self.assertEqual(codes(url), ("credential_token",))
+        safe_urls = (
+            "https://user:password@example.com/x",
+            "https://user:pass@example.com/x",
+            "https://user:secret@example.com/x",
+            "https://user:changeme@example.com/x",
+            "https://user:xxx-not-real@example.com/x",
+            "https://user:your-password@example.com/x",
+            "https://user:<password>@example.com/x",
+            "https://user:" + "$" + "{DB_PASSWORD}@example.com/x",
+        )
+        for url in safe_urls:
+            with self.subTest(url=url.split("@")[0].split(":")[0]):
+                self.assertEqual(codes(url), ())
+
+    def test_quoted_secret_keys_are_blocked_and_localhost_docs_are_allowed(self):
+        self.assertEqual(
+            codes('"password": "hunter2hunter2"'),
+            ("secret_assignment",),
+        )
+        self.assertEqual(
+            codes("'api_key': 'abcd1234efgh5678'"),
+            ("secret_assignment",),
+        )
+        self.assertEqual(
+            codes("Add DATABASE_URL=postgres://user:password@localhost/db to README example"),
+            (),
+        )
+        self.assertEqual(codes("http://localhost:8080"), ("internal_endpoint",))
+        self.assertEqual(codes("127.0.0.1 appears in this diagnostic"), ("internal_endpoint",))
+
+
 if __name__ == "__main__":
     unittest.main()
