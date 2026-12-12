@@ -148,7 +148,8 @@ def _qualifying_login(user: Any) -> str | None:
     if not isinstance(login, str) or not login.strip():
         return None
     normalized = login.strip().casefold()
-    if normalized == "ghost" or user.get("type") == "Bot":
+    user_type = user.get("type")
+    if normalized == "ghost" or (isinstance(user_type, str) and user_type.casefold() == "bot"):
         return None
     if normalized.endswith("[bot]") or "copilot" in normalized:
         return None
