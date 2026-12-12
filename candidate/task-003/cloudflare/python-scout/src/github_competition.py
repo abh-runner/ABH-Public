@@ -303,7 +303,7 @@ async def assess_github_competition(
         )
         return CompetitionAssessment(
             True, listing_evidence, CompetitionStatus.UNKNOWN, evidence,
-        len(pulls), len(comments), False,
+        len(pulls), len(comments), False, 0,
         )
     evidence = Evidence(
         EvidenceStatus.PASS, urls, now.isoformat(),
