@@ -157,10 +157,10 @@ def _qualifying_login(user: Any) -> str | None:
 
 def _has_explicit_claim(body: str) -> bool:
     """Match affirmative claims only; ignore Markdown blockquotes and quoted text."""
-    lines = [line for line in body.splitlines() if not re.match(r"^\\s*>", line)]
-    text = "\\n".join(lines)
+    lines = [line for line in body.splitlines() if not re.match(r"^\s*>", line)]
+    text = "\n".join(lines)
     text = re.sub(r"(?s)(\"[^\"]*\"|'[^']*'|“[^”]*”|‘[^’]*’)", " ", text)
-    if re.search(r"\\b(?:not|never|can't|cannot|won't|wouldn't|don't|do not|isn't|aren't)\\b.{0,50}\\b(?:working|take|claim|handle)\\b", text, re.I):
+    if re.search(r"\b(?:not|never|can't|cannot|won't|wouldn't|don't|do not|isn't|aren't)\b.{0,50}\b(?:working|take|claim|handle)\b", text, re.I):
         return False
     return any(pattern.search(text) for pattern in CLAIM_PATTERNS)
 
@@ -242,7 +242,7 @@ async def assess_github_competition(
     for pull in pulls:
         title = pull.get("title") if isinstance(pull.get("title"), str) else ""
         body = pull.get("body") if isinstance(pull.get("body"), str) else ""
-        if not _references_issue(f"{title}\\n{body}", repository, issue_number):
+        if not _references_issue(f"{title}\n{body}", repository, issue_number):
             continue
         state = pull.get("state")
         merged_at = pull.get("merged_at")
@@ -260,7 +260,7 @@ async def assess_github_competition(
         body = comment.get("body") if isinstance(comment.get("body"), str) else ""
         algora_attempt = (
             recognize_algora_attempts
-            and re.search(rf"(?im)^\\s*/attempt\\s+#?0*{issue_number}\\b", body) is not None
+            and re.search(rf"(?im)^\s*/attempt\s+#?0*{issue_number}\b", body) is not None
         )
         if not (algora_attempt or _has_explicit_claim(body)):
             continue
