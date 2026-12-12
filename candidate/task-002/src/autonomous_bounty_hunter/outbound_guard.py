@@ -86,7 +86,7 @@ def _normalize(text: str) -> str:
 
 def _is_placeholder(value: str) -> bool:
     """Return True for documented non-secret placeholder values."""
-    candidate = value.strip().strip(chr(96) + "'\""").strip()
+    candidate = value.strip().strip(chr(96) + chr(34) + chr(39)).strip()
     if not candidate:
         return True
     lower = candidate.lower()
