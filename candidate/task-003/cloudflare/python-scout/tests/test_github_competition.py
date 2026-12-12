@@ -79,6 +79,7 @@ class CompetitionVerifierTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(result.issue_open)
         self.assertEqual(result.status, CompetitionStatus.COMPETED)
         self.assertEqual(result.evidence.reason, "issue_assigned_to_contributor")
+        self.assertEqual(result.competing_attempts, 0)
         self.assertEqual(calls, [])
 
     async def test_no_competing_pr_or_claim_is_available(self):
