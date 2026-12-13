@@ -8,7 +8,7 @@ on:
       ref:
         description: Branch, tag, or commit SHA in the private source repository
         required: true
-        default: d9a768ae3607842b931393e87801ea95b536d8d7
+        default: 63c6ccc7902f7b92afe219ad5c086153fbd2fd59
         type: string
 permissions:
   contents: read
