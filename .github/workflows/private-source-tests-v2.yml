@@ -8,7 +8,7 @@ on:
       ref:
         description: Branch, tag, or commit SHA in the private source repository
         required: true
-        default: 857ab80984cf00295112a6ffbc90a66257109de0
+        default: 403e61c9ebae4709d439a36138a0e1a2fead7856
         type: string
 permissions:
   contents: read
@@ -24,7 +24,7 @@ jobs:
         env:
           SOURCE_REPOSITORY: ${{ vars.ABH_SOURCE_REPOSITORY }}
           SOURCE_TOKEN: ${{ secrets.ABH_SOURCE_READ_TOKEN }}
-          SOURCE_REF: ${{ inputs.ref || '857ab80984cf00295112a6ffbc90a66257109de0' }}
+          SOURCE_REF: ${{ inputs.ref || '403e61c9ebae4709d439a36138a0e1a2fead7856' }}
         run: |
           test -n "$SOURCE_REPOSITORY" || { echo '::error::Set repository variable ABH_SOURCE_REPOSITORY'; exit 1; }
           test -n "$SOURCE_TOKEN" || { echo '::error::Add repository secret ABH_SOURCE_READ_TOKEN'; exit 1; }
@@ -33,7 +33,7 @@ jobs:
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: ${{ vars.ABH_SOURCE_REPOSITORY }}
-          ref: ${{ inputs.ref || '857ab80984cf00295112a6ffbc90a66257109de0' }}
+          ref: ${{ inputs.ref || '403e61c9ebae4709d439a36138a0e1a2fead7856' }}
           token: ${{ secrets.ABH_SOURCE_READ_TOKEN }}
           path: private-source
           persist-credentials: false
@@ -42,7 +42,7 @@ jobs:
         working-directory: private-source
         run: |
           echo "Private source revision: $(git rev-parse HEAD)"
-          test "$(git rev-parse HEAD)" = "${{ inputs.ref || '857ab80984cf00295112a6ffbc90a66257109de0' }}"
+          test "$(git rev-parse HEAD)" = "${{ inputs.ref || '403e61c9ebae4709d439a36138a0e1a2fead7856' }}"
       - name: Checkout target branch workflow fixture
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
