@@ -43,7 +43,7 @@ jobs:
         run: |
           echo "Private source revision: $(git rev-parse HEAD)"
           test "$(git rev-parse HEAD)" = "${{ inputs.ref || '1905109d47e5a3040b8368e694a5ec886baea487' }}"
-      - name: Checkout target branch workflow fixture
+      - name: Checkout target branch workflow and regression-test fixtures
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: ${{ vars.ABH_SOURCE_REPOSITORY }}
@@ -52,11 +52,13 @@ jobs:
           path: private-base
           persist-credentials: false
           fetch-depth: 1
-      - name: Provide unchanged base workflow to head-only test checkout
+      - name: Provide matching base safety workflow and regression tests
         run: |
-          test -f private-base/.github/workflows/abh-problem-lead-discovery.yml || { echo '::error::Target branch workflow fixture is missing'; exit 1; }
-          mkdir -p private-source/.github/workflows
+          test -f private-base/.github/workflows/abh-problem-lead-discovery.yml || { echo '::error::Base workflow fixture is missing'; exit 1; }
+          test -f private-base/tests/test_problem_lead_workflow_safety.py || { echo '::error::Base workflow safety tests are missing'; exit 1; }
+          mkdir -p private-source/.github/workflows private-source/tests
           cp private-base/.github/workflows/abh-problem-lead-discovery.yml private-source/.github/workflows/abh-problem-lead-discovery.yml
+          cp private-base/tests/test_problem_lead_workflow_safety.py private-source/tests/test_problem_lead_workflow_safety.py
       - name: Set up Python
         uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
