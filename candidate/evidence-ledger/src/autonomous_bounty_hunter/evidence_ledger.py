@@ -214,6 +214,26 @@ class EvidenceLedger:
             END
             """,
             """
+            CREATE TRIGGER IF NOT EXISTS evidence_records_no_duplicate_id
+            BEFORE INSERT ON evidence_records
+            WHEN EXISTS (
+                SELECT 1 FROM evidence_records WHERE evidence_id = NEW.evidence_id
+            )
+            BEGIN
+                SELECT RAISE(ABORT, 'evidence_records_are_append_only');
+            END
+            """,
+            """
+            CREATE TRIGGER IF NOT EXISTS evidence_status_events_no_replace
+            BEFORE INSERT ON evidence_status_events
+            WHEN NEW.sequence > 0 AND EXISTS (
+                SELECT 1 FROM evidence_status_events WHERE sequence = NEW.sequence
+            )
+            BEGIN
+                SELECT RAISE(ABORT, 'evidence_status_events_are_append_only');
+            END
+            """,
+            """
             CREATE TRIGGER IF NOT EXISTS evidence_records_no_update
             BEFORE UPDATE ON evidence_records
             BEGIN
