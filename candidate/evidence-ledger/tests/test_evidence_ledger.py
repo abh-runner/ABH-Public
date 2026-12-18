@@ -84,7 +84,7 @@ class EvidenceLedgerTests(unittest.TestCase):
         with self.assertRaisesRegex(sqlite3.IntegrityError, "invalid_status_transition"):
             self.db.execute(
                 "INSERT INTO evidence_status_events(evidence_id,status,reason,observed_at,created_at) VALUES(?,?,?,?,?)",
-                (record["evidence_id"], "REJECTED", "skip verification event", (NOW + timedelta(seconds=1)).isoformat(), NOW.isoformat()),
+                (record["evidence_id"], "UNVERIFIED", "duplicate initial status", (NOW + timedelta(seconds=1)).isoformat(), NOW.isoformat()),
             )
 
     def test_missing_record_cannot_receive_status_event(self):
