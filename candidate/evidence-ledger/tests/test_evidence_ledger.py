@@ -180,6 +180,54 @@ class EvidenceLedgerTests(unittest.TestCase):
         with self.assertRaisesRegex(EvidenceError, "evidence_id_required"):
             self.add(evidence_id="")
 
+
+    def test_opportunity_trust_adapter_preserves_provenance_without_auto_verification(self):
+        from autonomous_bounty_hunter.opportunity_trust import Evidence, EvidenceStatus as GateStatus
+
+        gate_evidence = Evidence(
+            status=GateStatus.PASS,
+            source_urls=("https://example.org/terms", "https://example.org/payouts"),
+            observed_at=NOW.isoformat(),
+            reason="Primary source confirms the stated policy.",
+        )
+        records = self.ledger.record_opportunity_evidence(
+            task_id="opportunity-1",
+            claim="Payout policy is published.",
+            source_name="Official platform terms",
+            evidence=gate_evidence,
+        )
+        self.assertEqual(len(records), 2)
+        self.assertEqual({item["source_uri"] for item in records}, {
+            "https://example.org/terms", "https://example.org/payouts",
+        })
+        self.assertEqual({item["status"] for item in records}, {"UNVERIFIED"})
+
+    def test_opportunity_trust_adapter_rejects_missing_sources(self):
+        from autonomous_bounty_hunter.opportunity_trust import Evidence, EvidenceStatus as GateStatus
+
+        evidence = Evidence(
+            status=GateStatus.UNKNOWN,
+            source_urls=(),
+            observed_at=NOW.isoformat(),
+            reason="No primary source was found.",
+        )
+        with self.assertRaisesRegex(EvidenceError, "opportunity_evidence_sources_required"):
+            self.ledger.record_opportunity_evidence(
+                task_id="opportunity-1",
+                claim="Funding is available.",
+                source_name="Marketplace",
+                evidence=evidence,
+            )
+
+    def test_opportunity_trust_adapter_rejects_untyped_input(self):
+        with self.assertRaisesRegex(EvidenceError, "opportunity_evidence_type_invalid"):
+            self.ledger.record_opportunity_evidence(
+                task_id="opportunity-1",
+                claim="Funding is available.",
+                source_name="Marketplace",
+                evidence={"status": "PASS", "source_urls": ["https://example.org"]},
+            )
+
     def test_list_for_task_is_scoped_and_bounded(self):
         first = self.add(task_id="task-1")
         second = self.add(task_id="task-2", evidence_id="evidence-2")
