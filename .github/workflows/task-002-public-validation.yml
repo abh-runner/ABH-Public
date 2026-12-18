@@ -3,6 +3,7 @@ on:
   push:
     branches:
       - candidate/task-002-outbound-guard
+      - test/public-validation-fixtures-consolidated-20261218
   pull_request:
     branches:
       - main
