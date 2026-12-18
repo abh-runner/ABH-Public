@@ -260,7 +260,7 @@ class EvidenceLedger:
     ) -> dict[str, Any]:
         """Append one unverified evidence record; never upgrades claim confidence."""
         task = _identifier(task_id, "task_id", MAX_TASK_ID)
-        identifier = _identifier(evidence_id, "evidence_id", MAX_EVIDENCE_ID) if evidence_id else uuid.uuid4().hex
+        identifier = _identifier(evidence_id, "evidence_id", MAX_EVIDENCE_ID) if evidence_id is not None else uuid.uuid4().hex
         claim_text = _safe_text(claim, "claim", MAX_CLAIM)
         source = _safe_text(source_name, "source_name", MAX_SOURCE_NAME)
         kind = _safe_text(evidence_type, "evidence_type", MAX_EVIDENCE_TYPE)
