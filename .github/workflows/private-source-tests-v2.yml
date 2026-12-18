@@ -1,8 +1,5 @@
 name: Private source tests on public runner v2
 on:
-  push:
-    branches:
-      - main
   workflow_dispatch:
     inputs:
       ref:
