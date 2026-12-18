@@ -123,6 +123,26 @@ class EvidenceLedgerTests(unittest.TestCase):
         self.assertNotIn("person@example.org", record["excerpt"])
         self.assertIn("[REDACTED", record["excerpt"])
 
+
+    def test_schema_initialization_preserves_an_existing_caller_transaction(self):
+        connection = sqlite3.connect(":memory:")
+        try:
+            connection.execute("CREATE TABLE marker(value TEXT)")
+            connection.execute("INSERT INTO marker(value) VALUES ('pending')")
+            self.assertTrue(connection.in_transaction)
+            EvidenceLedger(connection)
+            self.assertTrue(connection.in_transaction)
+            connection.rollback()
+            self.assertEqual(connection.execute("SELECT COUNT(*) FROM marker").fetchone()[0], 0)
+            self.assertEqual(
+                connection.execute(
+                    "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='evidence_records'"
+                ).fetchone()[0],
+                0,
+            )
+        finally:
+            connection.close()
+
     def test_caller_owns_transaction_and_rollback(self):
         record = self.add()
         self.assertTrue(self.db.in_transaction)
