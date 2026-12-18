@@ -122,7 +122,9 @@ class EvidenceLedger:
         self._initialize()
 
     def _initialize(self) -> None:
-        self.connection.executescript(
+        # Execute DDL one statement at a time. sqlite3.executescript() implicitly
+        # commits an open transaction, which would violate caller ownership.
+        statements = (
             """
             CREATE TABLE IF NOT EXISTS evidence_records (
                 evidence_id TEXT PRIMARY KEY,
@@ -135,11 +137,13 @@ class EvidenceLedger:
                 confidence REAL NOT NULL CHECK (confidence >= 0.0 AND confidence <= 1.0),
                 observed_at TEXT NOT NULL,
                 created_at TEXT NOT NULL
-            );
-
+            )
+            """,
+            """
             CREATE INDEX IF NOT EXISTS idx_evidence_records_task_observed
-                ON evidence_records(task_id, observed_at DESC);
-
+                ON evidence_records(task_id, observed_at DESC)
+            """,
+            """
             CREATE TABLE IF NOT EXISTS evidence_status_events (
                 sequence INTEGER PRIMARY KEY AUTOINCREMENT,
                 evidence_id TEXT NOT NULL,
@@ -149,11 +153,13 @@ class EvidenceLedger:
                 reason TEXT NOT NULL,
                 observed_at TEXT NOT NULL,
                 created_at TEXT NOT NULL
-            );
-
+            )
+            """,
+            """
             CREATE INDEX IF NOT EXISTS idx_evidence_status_latest
-                ON evidence_status_events(evidence_id, sequence DESC);
-
+                ON evidence_status_events(evidence_id, sequence DESC)
+            """,
+            """
             CREATE TRIGGER IF NOT EXISTS evidence_records_initial_status
             AFTER INSERT ON evidence_records
             BEGIN
@@ -163,8 +169,9 @@ class EvidenceLedger:
                     NEW.evidence_id, 'UNVERIFIED', 'initial_status',
                     NEW.observed_at, NEW.created_at
                 );
-            END;
-
+            END
+            """,
+            """
             CREATE TRIGGER IF NOT EXISTS evidence_status_events_validate_insert
             BEFORE INSERT ON evidence_status_events
             BEGIN
@@ -174,7 +181,6 @@ class EvidenceLedger:
                         WHERE evidence_id = NEW.evidence_id
                     ) THEN RAISE(ABORT, 'evidence_not_found')
                 END;
-
                 SELECT CASE
                     WHEN NOT EXISTS (
                         SELECT 1 FROM evidence_status_events
@@ -182,7 +188,6 @@ class EvidenceLedger:
                     ) AND NEW.status != 'UNVERIFIED'
                     THEN RAISE(ABORT, 'initial_status_must_be_unverified')
                 END;
-
                 SELECT CASE
                     WHEN EXISTS (
                         SELECT 1
@@ -206,33 +211,39 @@ class EvidenceLedger:
                           )
                     ) THEN RAISE(ABORT, 'invalid_status_transition_or_time')
                 END;
-            END;
-
+            END
+            """,
+            """
             CREATE TRIGGER IF NOT EXISTS evidence_records_no_update
             BEFORE UPDATE ON evidence_records
             BEGIN
                 SELECT RAISE(ABORT, 'evidence_records_are_append_only');
-            END;
-
+            END
+            """,
+            """
             CREATE TRIGGER IF NOT EXISTS evidence_records_no_delete
             BEFORE DELETE ON evidence_records
             BEGIN
                 SELECT RAISE(ABORT, 'evidence_records_are_append_only');
-            END;
-
+            END
+            """,
+            """
             CREATE TRIGGER IF NOT EXISTS evidence_status_events_no_update
             BEFORE UPDATE ON evidence_status_events
             BEGIN
                 SELECT RAISE(ABORT, 'evidence_status_events_are_append_only');
-            END;
-
+            END
+            """,
+            """
             CREATE TRIGGER IF NOT EXISTS evidence_status_events_no_delete
             BEFORE DELETE ON evidence_status_events
             BEGIN
                 SELECT RAISE(ABORT, 'evidence_status_events_are_append_only');
-            END;
-            """
+            END
+            """,
         )
+        for statement in statements:
+            self.connection.execute(statement)
 
     def add(
         self,
