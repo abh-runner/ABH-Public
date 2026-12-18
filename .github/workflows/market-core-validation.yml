@@ -1,0 +1,30 @@
+name: Market core Node.js validation
+on:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "candidate/market-core/**"
+      - ".github/workflows/market-core-validation.yml"
+permissions:
+  contents: read
+concurrency:
+  group: market-core-validation
+  cancel-in-progress: true
+jobs:
+  node-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout public candidate
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "22"
+      - name: Syntax-check market core
+        run: node --check candidate/market-core/src/market_core.mjs
+      - name: Run market core regression tests
+        run: node --test candidate/market-core/tests/market_core.test.mjs
