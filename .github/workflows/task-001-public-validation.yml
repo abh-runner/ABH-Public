@@ -3,6 +3,7 @@ on:
   push:
     branches:
       - candidate/task-001-opportunity-vetting-gate
+      - test/public-validation-fixtures-consolidated-20261218
   pull_request:
     branches:
       - main
