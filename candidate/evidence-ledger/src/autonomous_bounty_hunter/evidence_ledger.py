@@ -368,6 +368,51 @@ class EvidenceLedger:
         )
         return [_as_dict(cursor, row) or {} for row in cursor.fetchall()]
 
+
+    def record_opportunity_evidence(
+        self,
+        *,
+        task_id: str,
+        claim: str,
+        source_name: str,
+        evidence: Any,
+        confidence: float = 0.5,
+        evidence_type: str = "opportunity_gate",
+    ) -> list[dict[str, Any]]:
+        """Persist source provenance from the existing opportunity-trust contract.
+
+        This adapter deliberately records every item as UNVERIFIED. A PASS/FAIL
+        label in an input object is not itself a durable verification decision;
+        a caller must append an explicit status transition after its own gate.
+        """
+        from .opportunity_trust import Evidence as OpportunityEvidence
+
+        if not isinstance(evidence, OpportunityEvidence):
+            raise EvidenceError("opportunity_evidence_type_invalid")
+        if not evidence.source_urls:
+            raise EvidenceError("opportunity_evidence_sources_required")
+        normalized = evidence.observed_at[:-1] + "+00:00" if evidence.observed_at.endswith("Z") else evidence.observed_at
+        try:
+            observed = datetime.fromisoformat(normalized)
+        except (TypeError, ValueError) as exc:
+            raise EvidenceError("opportunity_evidence_timestamp_invalid") from exc
+        if observed.tzinfo is None or observed.utcoffset() is None:
+            raise EvidenceError("opportunity_evidence_timestamp_invalid")
+        return [
+            self.add(
+                task_id=task_id,
+                claim=claim,
+                source_name=source_name,
+                source_uri=source_url,
+                evidence_type=evidence_type,
+                excerpt=evidence.reason,
+                observed_at=observed,
+                confidence=confidence,
+            )
+            for source_url in evidence.source_urls
+        ]
+
+
     def set_status(
         self,
         evidence_id: str,
