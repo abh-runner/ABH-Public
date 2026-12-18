@@ -3,6 +3,7 @@ on:
   push:
     branches:
       - candidate/marketing-engine-mvp
+      - test/public-validation-fixtures-consolidated-20261218
   pull_request:
     branches:
       - main
