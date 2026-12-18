@@ -28,7 +28,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Compile candidate
-        run: python -m py_compile candidate/evidence-ledger/src/autonomous_bounty_hunter/models.py candidate/evidence-ledger/src/autonomous_bounty_hunter/safe_text.py candidate/evidence-ledger/src/autonomous_bounty_hunter/evidence_ledger.py
+        run: python -m py_compile candidate/evidence-ledger/src/autonomous_bounty_hunter/models.py candidate/evidence-ledger/src/autonomous_bounty_hunter/safe_text.py candidate/evidence-ledger/src/autonomous_bounty_hunter/opportunity_trust.py candidate/evidence-ledger/src/autonomous_bounty_hunter/evidence_ledger.py
       - name: Run focused regression tests
         env:
           PYTHONPATH: candidate/evidence-ledger/src
