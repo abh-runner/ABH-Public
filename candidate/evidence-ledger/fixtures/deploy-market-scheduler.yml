@@ -1,0 +1,76 @@
+name: Deploy ABH Market Scheduler Worker
+
+on:
+  pull_request:
+    paths:
+      - "cloudflare/market-scheduler/**"
+      - ".github/workflows/deploy-market-scheduler.yml"
+  push:
+    branches: [main]
+    paths:
+      - "cloudflare/market-scheduler/**"
+      - ".github/workflows/deploy-market-scheduler.yml"
+  workflow_dispatch:
+    inputs:
+      confirm_production_deploy:
+        description: "Explicitly authorize a production Market Scheduler Worker deployment"
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: abh-market-scheduler-deploy
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    defaults:
+      run:
+        working-directory: cloudflare/market-scheduler
+    steps:
+      - name: Check out source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "22"
+
+      - name: Test scheduler routing and deployment schedule
+        run: node --test tests/*.test.mjs
+
+      - name: Validate Worker bundle without deployment or credentials
+        run: npx --yes wrangler@4 deploy --dry-run
+
+  deploy:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.confirm_production_deploy == true
+    needs: validate
+    environment: production
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    defaults:
+      run:
+        working-directory: cloudflare/market-scheduler
+    steps:
+      - name: Check out source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "22"
+
+      - name: Deploy Worker after explicit confirmation
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: npx --yes wrangler@4 deploy
