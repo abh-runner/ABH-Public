@@ -149,6 +149,37 @@ class EvidenceLedgerTests(unittest.TestCase):
         self.db.rollback()
         self.assertIsNone(self.ledger.get(record["evidence_id"]))
 
+
+    def test_replace_cannot_rewrite_append_only_rows(self):
+        record = self.add(evidence_id="immutable-record")
+        with self.assertRaisesRegex(sqlite3.IntegrityError, "append_only"):
+            self.db.execute(
+                """
+                INSERT OR REPLACE INTO evidence_records(
+                    evidence_id, task_id, claim, source_name, source_uri, evidence_type,
+                    excerpt, confidence, observed_at, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                ("immutable-record", "task-1", "rewritten", "source", "https://example.org",
+                 "source", "", 1.0, NOW.isoformat(), NOW.isoformat()),
+            )
+        event = self.ledger.history(record["evidence_id"])[0]
+        with self.assertRaisesRegex(sqlite3.IntegrityError, "append_only"):
+            self.db.execute(
+                """
+                INSERT OR REPLACE INTO evidence_status_events(
+                    sequence, evidence_id, status, reason, observed_at, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (event["sequence"], record["evidence_id"], "VERIFIED", "rewritten",
+                 (NOW + timedelta(seconds=1)).isoformat(), NOW.isoformat()),
+            )
+        self.assertEqual(self.ledger.history(record["evidence_id"])[0]["status"], "UNVERIFIED")
+
+    def test_explicit_empty_evidence_id_is_rejected(self):
+        with self.assertRaisesRegex(EvidenceError, "evidence_id_required"):
+            self.add(evidence_id="")
+
     def test_list_for_task_is_scoped_and_bounded(self):
         first = self.add(task_id="task-1")
         second = self.add(task_id="task-2", evidence_id="evidence-2")
