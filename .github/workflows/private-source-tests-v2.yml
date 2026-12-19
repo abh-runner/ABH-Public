@@ -1,14 +1,10 @@
 name: Private source tests on public runner v2
 on:
-  push:
-    branches:
-      - main
   workflow_dispatch:
     inputs:
       ref:
-        description: Branch, tag, or commit SHA in the private source repository
+        description: Full 40-character commit SHA in the private source repository
         required: true
-        default: d4a2abffe243df04ff677facb1bbadfebc707872
         type: string
 permissions:
   contents: read
@@ -19,21 +15,22 @@ jobs:
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    env:
+      SOURCE_REF: ${{ inputs.ref }}
     steps:
       - name: Check private source connection settings
         env:
           SOURCE_REPOSITORY: ${{ vars.ABH_SOURCE_REPOSITORY }}
-          SOURCE_TOKEN: ${{ secrets.ABH_SOURCE_READ_TOKEN }}
-          SOURCE_REF: ${{ inputs.ref || '1905109d47e5a3040b8368e694a5ec886baea487' }}
+          SOURCE_TOKEN_PRESENT: ${{ secrets.ABH_SOURCE_READ_TOKEN != '' }}
         run: |
           test -n "$SOURCE_REPOSITORY" || { echo '::error::Set repository variable ABH_SOURCE_REPOSITORY'; exit 1; }
-          test -n "$SOURCE_TOKEN" || { echo '::error::Add repository secret ABH_SOURCE_READ_TOKEN'; exit 1; }
-          test -n "$SOURCE_REF" || { echo '::error::Private source ref is empty'; exit 1; }
+          test "$SOURCE_TOKEN_PRESENT" = "true" || { echo '::error::Add repository secret ABH_SOURCE_READ_TOKEN'; exit 1; }
+          printf '%s' "$SOURCE_REF" | grep -Eq '^[0-9a-f]{40}$' || { echo '::error::ref must be a full lowercase 40-character commit SHA'; exit 1; }
       - name: Checkout private source (read-only token)
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: ${{ vars.ABH_SOURCE_REPOSITORY }}
-          ref: ${{ inputs.ref || '1905109d47e5a3040b8368e694a5ec886baea487' }}
+          ref: ${{ inputs.ref }}
           token: ${{ secrets.ABH_SOURCE_READ_TOKEN }}
           path: private-source
           persist-credentials: false
@@ -41,8 +38,9 @@ jobs:
       - name: Record exact private source revision
         working-directory: private-source
         run: |
-          echo "Private source revision: $(git rev-parse HEAD)"
-          test "$(git rev-parse HEAD)" = "${{ inputs.ref || '1905109d47e5a3040b8368e694a5ec886baea487' }}"
+          actual_ref="$(git rev-parse HEAD)"
+          echo "Private source revision: $actual_ref"
+          test "$actual_ref" = "$SOURCE_REF"
       - name: Checkout target branch workflow and regression-test fixtures
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
