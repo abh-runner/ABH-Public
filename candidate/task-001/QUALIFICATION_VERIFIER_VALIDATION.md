@@ -1,0 +1,1 @@
+Synthetic public validation fixture for the source-specific GitHub task-requirements verifier. No private repository data, user data, credentials, or mailbox content.
