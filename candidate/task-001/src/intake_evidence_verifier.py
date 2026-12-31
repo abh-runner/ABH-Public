@@ -33,7 +33,7 @@ VERIFIER_BY_TYPE = {
     "task_requirements": "github_task_requirements_verifier",
     "kyc_requirement_disclosure": "marketplace_terms_verifier",
     "minimum_cashout": "marketplace_payout_verifier",
-    "reward_accumulation": "marketplace_payout_verifier",
+    "reward_accumulation": "taskmarket_reward_accumulation_verifier",
 }
 GATE_TYPES = {
     "canonical_verified": {"canonical_open", "canonical_status"},
@@ -55,6 +55,7 @@ TRUSTED_HOSTS_BY_VERIFIER = {
     "github_issue_verifier": {"github.com", "api.github.com"},
     "marketplace_reward_verifier": {"clawlancer.ai", "api.taskmarket.dev"},
     "github_task_requirements_verifier": {"github.com"},
+    "taskmarket_reward_accumulation_verifier": {"docs.taskmarket.dev"},
 }
 MAX_EVIDENCE_AGE = timedelta(hours=24)
 MAX_FUTURE_SKEW = timedelta(seconds=60)
