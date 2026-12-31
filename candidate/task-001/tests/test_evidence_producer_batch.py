@@ -69,7 +69,7 @@ class Tests(unittest.IsolatedAsyncioTestCase):
   self.assertEqual(saved["producer_version"],"0.2.0")
   self.assertEqual({item["type"] for item in saved["items"]},{"reward_terms","task_requirements"})
   self.assertIn("task_requirements_verified",saved["validation"]["verified_gates"])
-  self.assertIn("reward_terms_verified",saved["validation"]["verified_gates"])
+  self.assertTrue(saved["validation"]["reward_verified"])
   self.assertNotIn("funding_verified",saved["validation"]["verified_gates"])
   self.assertEqual(saved["validation"]["status"],"HOLD")
 
