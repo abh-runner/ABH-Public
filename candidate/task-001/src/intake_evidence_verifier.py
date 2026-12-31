@@ -30,7 +30,7 @@ VERIFIER_BY_TYPE = {
     # verifiers. No host is trusted until an implementation exists.
     "country_eligibility": "marketplace_eligibility_verifier",
     "age_eligibility": "marketplace_eligibility_verifier",
-    "task_requirements": "github_task_requirements_verifier",
+    "task_requirements": {"github_task_requirements_verifier", "clawlancer_task_requirements_verifier"},
     "kyc_requirement_disclosure": "marketplace_terms_verifier",
     "minimum_cashout": "marketplace_payout_verifier",
     "reward_accumulation": "taskmarket_reward_accumulation_verifier",
@@ -57,6 +57,7 @@ TRUSTED_HOSTS_BY_VERIFIER = {
     "github_task_requirements_verifier": {"github.com"},
     "taskmarket_reward_accumulation_verifier": {"docs.taskmarket.dev"},
     "clawlancer_payout_route_verifier": {"clawlancer.ai"},
+    "clawlancer_task_requirements_verifier": {"clawlancer.ai"},
     "algora_payout_route_verifier": {"raw.githubusercontent.com"},
     "bounty_payout_route_verifier": {"trybounty.ai"},
 }
