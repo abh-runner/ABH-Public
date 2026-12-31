@@ -205,7 +205,7 @@ class PayoutRoutingTests(unittest.TestCase):
                 PayoutMethod.from_signed_evidence(item, attestation_key=key, now=NOW)
             with self.subTest(selector_key=key), self.assertRaisesRegex(ValueError, "attestation_key_missing_or_weak"):
                 select_payout_method(
-                    [], reward_amount=Decimal("10"), reward_currency="USD",
+                    [], reward_amount=Decimal("10"), reward_currency="USD", reward_asset_id="USD",
                     payout_country="TN", platform_id="taskmarket",
                     attestation_key=key, now=NOW,
                 )
@@ -216,7 +216,7 @@ class PayoutRoutingTests(unittest.TestCase):
             PayoutMethod.from_signed_evidence(item, attestation_key=KEY, now=NOW)
         with self.assertRaisesRegex(ValueError, "evidence_max_age_must_be_positive"):
             select_payout_method(
-                [], reward_amount=Decimal("10"), reward_currency="USD",
+                [], reward_amount=Decimal("10"), reward_currency="USD", reward_asset_id="USD",
                 payout_country="TN", platform_id="taskmarket",
                 attestation_key=KEY, now=NOW, evidence_max_age=timedelta(0),
             )
