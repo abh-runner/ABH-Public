@@ -7,7 +7,7 @@ from evidence_producer import build_signed_clawlancer_bundle, build_signed_taskm
 from intake_evidence_verifier import validate_evidence_bundle
 
 KEY = "k" * 32
-NOW = datetime(2026, 12, 29, 12, 0, tzinfo=timezone.utc)
+NOW = datetime.now(timezone.utc)
 URL = "https://clawlancer.ai/listings/abc123"
 API = "https://clawlancer.ai/api/listings"
 
@@ -77,7 +77,7 @@ class TaskmarketEvidenceProducerTests(unittest.TestCase):
             "status": "open", "phase": "active", "mode": "bounty",
             "taskVisibility": "public", "hasAccessPassword": False,
             "stakeRequired": False, "submissionWindowOpen": True,
-            "expiryTime": "2026-12-30T12:00:00Z",
+            "expiryTime": "2099-12-30T12:00:00Z",
         }
         value.update(overrides)
         return value
