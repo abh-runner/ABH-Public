@@ -1,0 +1,13 @@
+{
+  "name": "abh-customer-communication-ledger-d1-tests",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=20.19.0" },
+  "scripts": {
+    "test:d1": "vitest run --config vitest.config.mjs"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-plugin": "1.9.1",
+    "vitest": "4.1.0"
+  }
+}
