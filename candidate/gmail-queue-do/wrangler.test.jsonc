@@ -2,7 +2,7 @@
   // Local-only test worker. Never use this file for deployment.
   "name": "abh-gmail-queue-local-tests",
   "main": "src/queue-test-worker.mjs",
-  "compatibility_date": "2026-12-30",
+  "compatibility_date": "2026-11-30",
   "durable_objects": {
     "bindings": [
       {
