@@ -1,0 +1,13 @@
+{
+  // Local-only D1 test worker. Never use this file for deployment.
+  "name": "abh-customer-communication-ledger-d1-tests",
+  "main": "src/worker.mjs",
+  "compatibility_date": "2026-11-30",
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "abh-communication-ledger-local-test",
+      "database_id": "00000000-0000-0000-0000-000000000039"
+    }
+  ]
+}
