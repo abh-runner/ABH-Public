@@ -292,7 +292,7 @@ class PayoutRoutingTests(unittest.TestCase):
             TaskRewardEvidenceEnvelope.from_signed_item(wrong_task, attestation_key=KEY, now=NOW)
 
     def test_provider_asset_kind_is_explicit_and_must_match_task(self):
-        fiat_provider = method("paypal", platform_id="taskmarket")
+        fiat_provider = method("paypal", platform_id="taskmarket", accepted_currencies=["USDC"], terms_currency="USDC", asset_id="USDC")
         result = self.select([fiat_provider])
         self.assertIsNone(result.method)
         self.assertIn("payout_asset_kind_mismatch", result.reason_codes)
@@ -419,7 +419,7 @@ class PayoutRoutingTests(unittest.TestCase):
 
     def test_tampered_task_or_provider_payload_is_rejected(self):
         task = task_snapshot()
-        task["reward_amount_minor"] = 1
+        task["task_state"] = "closed"
         with self.assertRaisesRegex(ValueError, "task_reward_evidence_signature_invalid"):
             TaskRewardEvidenceEnvelope.from_signed_item(task, attestation_key=KEY, now=NOW)
         provider = payout_snapshot()
