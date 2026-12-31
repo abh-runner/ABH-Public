@@ -23,11 +23,12 @@ PROVIDERS: tuple[Provider, ...] = ("binance", "payoneer", "paypal")
 SIGNATURE_FIELD = "attestation_hmac_sha256"
 SNAPSHOT_TYPE = "payout_method_snapshot"
 SNAPSHOT_VERIFIER = "payout_method_snapshot_verifier"
-MAX_EVIDENCE_AGE = timedelta(hours=24)
-DEFAULT_EVIDENCE_MAX_AGE = MAX_EVIDENCE_AGE
+DEFAULT_EVIDENCE_MAX_AGE = timedelta(hours=24)
 MAX_FUTURE_SKEW = timedelta(seconds=60)
 _CURRENCY_RE = re.compile(r"^[A-Z0-9]{1,12}$")
 _ASSET_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/@#-]{0,255}$")
+_CAIP19_EVM_RE = re.compile(r"^eip155:([1-9][0-9]*)/erc20:(0x[a-fA-F0-9]{40})$")
+_EVM_NETWORK_CHAIN_IDS = {"ETHEREUM": "1", "OPTIMISM": "10", "BSC": "56", "POLYGON": "137", "ARBITRUM": "42161", "BASE": "8453"}
 _COUNTRY_RE = re.compile(r"^[A-Z]{2}$")
 _NETWORK_RE = re.compile(r"^[A-Z0-9][A-Z0-9:_-]{0,63}$")
 _ALIAS_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:_-]{0,99}$")
@@ -163,8 +164,6 @@ def _snapshot_rejection_reason(
     terms_currency = item.get("terms_currency")
     if not isinstance(terms_currency, str) or not _CURRENCY_RE.fullmatch(terms_currency) or terms_currency not in currencies:
         return "provider_evidence_terms_currency_invalid"
-    if not isinstance(item.get("asset_id"), str) or not _ASSET_ID_RE.fullmatch(item["asset_id"]):
-        return "provider_evidence_asset_id_invalid"
     if _parse_amount(item.get("minimum_payout")) is None or _parse_amount(item.get("fee_amount")) is None:
         return "provider_evidence_fee_or_minimum_invalid"
 
@@ -173,6 +172,18 @@ def _snapshot_rejection_reason(
             or any(not isinstance(network, str) or not _NETWORK_RE.fullmatch(network) for network in networks)
             or len(networks) != len(set(networks))):
         return "provider_evidence_networks_invalid"
+
+    asset_id = item.get("asset_id")
+    if not isinstance(asset_id, str) or not _ASSET_ID_RE.fullmatch(asset_id):
+        return "provider_evidence_asset_id_invalid"
+    if provider == "binance":
+        asset_match = _CAIP19_EVM_RE.fullmatch(asset_id)
+        if asset_match is None:
+            return "provider_evidence_crypto_asset_id_invalid"
+        if len(networks) != 1 or _EVM_NETWORK_CHAIN_IDS.get(networks[0]) != asset_match.group(1):
+            return "provider_evidence_asset_network_mismatch"
+    elif asset_id != terms_currency or networks:
+        return "provider_evidence_asset_currency_mismatch"
 
     provider_urls = item.get("provider_source_urls")
     platform_urls = item.get("platform_source_urls")
@@ -218,8 +229,6 @@ class PayoutEvidenceEnvelope:
         current = current.astimezone(timezone.utc)
         if not isinstance(evidence_max_age, timedelta) or evidence_max_age <= timedelta(0):
             raise ValueError("evidence_max_age_must_be_positive")
-        if evidence_max_age > MAX_EVIDENCE_AGE:
-            raise ValueError("evidence_max_age_cannot_exceed_24_hours")
         reason = _snapshot_rejection_reason(
             item, attestation_key, now=current, evidence_max_age=evidence_max_age,
         )
@@ -300,8 +309,6 @@ def select_payout_method(
         raise ValueError("platform_id_invalid")
     if not isinstance(evidence_max_age, timedelta) or evidence_max_age <= timedelta(0):
         raise ValueError("evidence_max_age_must_be_positive")
-    if evidence_max_age > MAX_EVIDENCE_AGE:
-        raise ValueError("evidence_max_age_cannot_exceed_24_hours")
     secret = attestation_key.encode("utf-8") if isinstance(attestation_key, str) else attestation_key
     if not isinstance(secret, bytes) or len(secret) < 32:
         raise ValueError("attestation_key_missing_or_weak")
@@ -356,6 +363,7 @@ def select_payout_method(
                 reason = "net_reward_below_provider_minimum"
             elif provider == "binance" and (
                 not reward_network or reward_network not in item["accepted_networks"]
+                or _EVM_NETWORK_CHAIN_IDS.get(reward_network) != _CAIP19_EVM_RE.fullmatch(reward_asset_id).group(1)
             ):
                 reason = "binance_network_not_exactly_verified"
             elif provider != "binance" and reward_network is not None:
