@@ -121,11 +121,13 @@ function rpcProviderHost(url) {
 }
 
 function attachRpcAttempts(error, attempts) {
-  if (error && typeof error === "object") {
-    error.rpc_attempts = attempts;
-    return error;
+  const wrapped = new Error(
+    typeof error?.message === "string" ? error.message : "RPC_ENDPOINTS_UNAVAILABLE",
+  );
+  if (typeof error?.name === "string") wrapped.name = error.name;
+  if (typeof error?.code === "string" || typeof error?.code === "number") {
+    wrapped.code = error.code;
   }
-  const wrapped = codedError("RPC_ENDPOINTS_UNAVAILABLE");
   wrapped.rpc_attempts = attempts;
   return wrapped;
 }
