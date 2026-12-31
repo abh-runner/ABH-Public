@@ -184,9 +184,10 @@ async def run_evidence_batch(database:Any,*,fetcher:Any,signing_key:str|bytes,
     task_id=lid,canonical_url=url,signing_key=signing_key,observed_at=observed,run_id=f"{batch_run_id}:{source}:{lid}")
     if taskmarket_terms_fetcher is not None:
      source_hash=hashlib.sha256(lid.encode("utf-8")).hexdigest()[:12]
+     run_hash=hashlib.sha256(batch_run_id.encode("utf-8")).hexdigest()[:16]
      terms=await verify_taskmarket_reward_accumulation(
       taskmarket_terms_fetcher,canonical_url=url,
-      verification_run_id="taskmarket-terms-"+hashlib.sha256(f"{batch_run_id}:{lid}".encode("utf-8")).hexdigest()[:32],
+      verification_run_id=f"taskmarket-terms-{source_hash}-{run_hash}",
       signing_key=signing_key,now=observed)
      if isinstance(terms.get("evidence_item"),dict):
       bundle["items"].append(terms["evidence_item"])
