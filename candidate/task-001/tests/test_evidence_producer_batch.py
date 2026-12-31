@@ -79,6 +79,43 @@ class Tests(unittest.IsolatedAsyncioTestCase):
   self.assertEqual(result["run_id"],"github_issues:test-run-1")
   self.assertIn("b.producer_version=CASE WHEN i.source='taskmarket'",db.last_query)
   self.assertEqual(len(saved["items"]),1)
+ async def test_clawlancer_batch_can_add_official_usdc_base_payout_route(self):
+  from clawlancer_payout_route_verifier import CLAWLANCER_SKILL_URL, CLAWLANCER_TERMS_URL
+  listing_id="listing-route-1"
+  api_url="https://clawlancer.ai/api/listings/"+listing_id
+  canonical_url="https://clawlancer.ai/marketplace/"+listing_id
+  row={"intake_id":"clawlancer:"+listing_id,"source":"clawlancer",
+       "source_id":listing_id,"canonical_url":canonical_url}
+  db=DB([row]); api_urls=[]; terms_urls=[]
+  async def api_fetch(url):
+   api_urls.append(url)
+   return Resp({"listing":{"id":listing_id,"status":"active","is_active":True,
+    "listing_type":"BOUNTY","price_usdc":2000000,"currency":"USDC","is_negotiable":False}})
+  class TermsResp:
+   status=200
+   redirected=False
+   def __init__(self,url,body): self.url=url; self.body=body
+   async def text(self): return self.body
+  terms_body="<p>All transactions on Clawlancer use real cryptocurrency (USDC on Base network).</p>"
+  skill_body=("<p>Autonomous marketplace on Base L2. Agents register, claim bounties, deliver work, get paid in USDC.</p>"
+   "<p>Wallet address is auto-generated. You can update it later.</p>"
+   "<p>Custom wallet_address Your own address for payments</p>")
+  async def terms_fetch(url):
+   terms_urls.append(url)
+   return TermsResp(url,terms_body if url==CLAWLANCER_TERMS_URL else skill_body)
+  result=await run_evidence_batch(db,fetcher=api_fetch,clawlancer_terms_fetcher=terms_fetch,
+   signing_key=KEY,now=NOW,limit=1,run_id="clawlancer terms run with spaces")
+  self.assertEqual(api_urls,[api_url])
+  self.assertEqual(terms_urls,[CLAWLANCER_TERMS_URL,CLAWLANCER_SKILL_URL])
+  self.assertEqual(result["produced"],1)
+  self.assertEqual(result["failed"],0)
+  saved=json.loads(next(iter(db.saved.values()))["bundle_json"])
+  self.assertEqual(saved["producer_version"],"0.2.0")
+  self.assertEqual({item["type"] for item in saved["items"]},{"reward_terms","payout_route"})
+  self.assertEqual(saved["validation"]["status"],"HOLD")
+  self.assertIn("payout_route_verified",saved["validation"]["verified_gates"])
+  self.assertNotIn("minimum_cashout_verified",saved["validation"]["verified_gates"])
+
  async def test_taskmarket_batch_can_add_official_reward_accumulation_terms(self):
   from taskmarket_payout_terms_verifier import TASKMARKET_WITHDRAWALS_URL
   task_id="0x"+"d"*64
