@@ -25,13 +25,15 @@ PROVIDERS: tuple[Provider, ...] = ("binance", "payoneer", "paypal")
 SIGNATURE_FIELD = "attestation_hmac_sha256"
 SNAPSHOT_TYPE = "payout_method_snapshot"
 SNAPSHOT_VERIFIER = "payout_method_snapshot_verifier"
-DEFAULT_EVIDENCE_MAX_AGE = timedelta(hours=24)
+MAX_EVIDENCE_AGE = timedelta(hours=24)
+DEFAULT_EVIDENCE_MAX_AGE = MAX_EVIDENCE_AGE
 MAX_FUTURE_SKEW = timedelta(seconds=60)
 _CURRENCY_RE = re.compile(r"^[A-Z0-9]{1,12}$")
 _ASSET_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/@#-]{0,255}$")
 _CAIP19_EVM_RE = re.compile(r"^eip155:([1-9][0-9]*)/erc20:(0x[a-fA-F0-9]{40})$")
 _EVM_NETWORK_CHAIN_IDS = {"ETHEREUM": "1", "OPTIMISM": "10", "BSC": "56", "POLYGON": "137", "ARBITRUM": "42161", "BASE": "8453"}
 _COUNTRY_RE = re.compile(r"^[A-Z]{2}$")
+_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 _NETWORK_RE = re.compile(r"^[A-Z0-9][A-Z0-9:_-]{0,63}$")
 _ALIAS_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:_-]{0,99}$")
 _PLATFORM_RE = re.compile(r"^[a-z][a-z0-9_-]{0,39}$")
@@ -47,7 +49,7 @@ _SNAPSHOT_FIELDS = {
     "platform_supported", "enabled", "payout_country", "country_supported",
     "account_ready", "account_owner_verified", "accepted_currencies", "terms_currency", "asset_id",
     "minimum_payout", "fee_amount", "accepted_networks",
-    "provider_source_urls", "platform_source_urls", SIGNATURE_FIELD,
+    "provider_source_urls", "platform_source_urls", "source_sha256", SIGNATURE_FIELD,
 }
 
 
@@ -187,6 +189,10 @@ def _snapshot_rejection_reason(
     elif asset_id != terms_currency or networks:
         return "provider_evidence_asset_currency_mismatch"
 
+    source_sha256 = item.get("source_sha256")
+    if not isinstance(source_sha256, str) or not _SHA256_RE.fullmatch(source_sha256):
+        return "provider_evidence_source_digest_invalid"
+
     provider_urls = item.get("provider_source_urls")
     platform_urls = item.get("platform_source_urls")
     if not isinstance(provider_urls, list) or not provider_urls or not isinstance(platform_urls, list) or not platform_urls:
@@ -231,6 +237,8 @@ class PayoutEvidenceEnvelope:
         current = current.astimezone(timezone.utc)
         if not isinstance(evidence_max_age, timedelta) or evidence_max_age <= timedelta(0):
             raise ValueError("evidence_max_age_must_be_positive")
+        if evidence_max_age > MAX_EVIDENCE_AGE:
+            raise ValueError("evidence_max_age_cannot_exceed_24_hours")
         reason = _snapshot_rejection_reason(
             item, attestation_key, now=current, evidence_max_age=evidence_max_age,
         )
@@ -311,6 +319,8 @@ def select_payout_method(
         raise ValueError("platform_id_invalid")
     if not isinstance(evidence_max_age, timedelta) or evidence_max_age <= timedelta(0):
         raise ValueError("evidence_max_age_must_be_positive")
+    if evidence_max_age > MAX_EVIDENCE_AGE:
+        raise ValueError("evidence_max_age_cannot_exceed_24_hours")
     secret = attestation_key.encode("utf-8") if isinstance(attestation_key, str) else attestation_key
     if not isinstance(secret, bytes) or len(secret) < 32:
         raise ValueError("attestation_key_missing_or_weak")
