@@ -25,7 +25,7 @@ VERIFIER_BY_TYPE = {
     "acceptance_criteria": "task_scope_verifier",
     "capability_assessment": "abh_capability_verifier",
     "qa_plan": "abh_qa_verifier",
-    "reward_terms": "marketplace_reward_verifier",
+    "reward_terms": {"marketplace_reward_verifier", "clawlancer_reward_terms_verifier"},
     # Qualification evidence identities are reserved for source-specific
     # verifiers. No host is trusted until an implementation exists.
     "country_eligibility": "marketplace_eligibility_verifier",
@@ -58,6 +58,7 @@ TRUSTED_HOSTS_BY_VERIFIER = {
     "taskmarket_reward_accumulation_verifier": {"docs.taskmarket.dev"},
     "clawlancer_payout_route_verifier": {"clawlancer.ai"},
     "clawlancer_task_requirements_verifier": {"clawlancer.ai"},
+    "clawlancer_reward_terms_verifier": {"clawlancer.ai"},
     "algora_payout_route_verifier": {"raw.githubusercontent.com"},
     "bounty_payout_route_verifier": {"trybounty.ai"},
 }
