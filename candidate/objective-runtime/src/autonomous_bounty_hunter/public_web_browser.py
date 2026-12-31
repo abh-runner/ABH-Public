@@ -369,7 +369,7 @@ def process_one_public_web_job(queue: SQLiteJobQueue, *, worker_id: str,
         ledger.add(task_id=task_id, claim=f"Public page read: {safe_result['title']}",
             source_name=((safe_result.get("search_provider") or "Public search") + " public search") if safe_result.get("search") else "Public browser",
             source_uri=safe_result["url"],
-            excerpt=_safe_evidence_excerpt(safe_result["text"]), observed_at=completed,
+            excerpt=_safe_evidence_excerpt(safe_result["text"])[:1000], observed_at=completed,
             confidence=0.6)
         if operation == "search":
             for link in safe_result["links"][:MAX_RESULTS]:
