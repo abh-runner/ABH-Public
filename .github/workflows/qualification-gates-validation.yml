@@ -5,6 +5,7 @@ on:
     paths:
       - "candidate/python-scout/**"
       - "candidate/objective-runtime/**"
+      - "candidate/provider-hardening/**"
       - ".github/workflows/qualification-gates-validation.yml"
 
 permissions:
@@ -36,3 +37,5 @@ jobs:
           PYTHONPATH=src python -m unittest discover -s tests -p 'test_autonomy_intake_decision_cycle.py' -v
           cd ../objective-runtime
           PYTHONPATH=src python -m unittest discover -s tests -p 'test_*.py' -v
+          cd ../provider-hardening
+          PYTHONPATH=src python -m unittest discover -s tests -p 'test_web_session_provider.py' -v
