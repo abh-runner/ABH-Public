@@ -31,6 +31,7 @@ jobs:
           payout-verifier/src/github_task_requirements_verifier.py
           payout-verifier/src/clawlancer_payout_route_verifier.py
           payout-verifier/src/clawlancer_reward_adapter.py
+          payout-verifier/src/clawlancer_task_requirements_verifier.py
           payout-verifier/src/taskmarket_payout_terms_verifier.py
           payout-verifier/src/bounty_payout_route_verifier.py
           payout-verifier/src/evidence_attestation.py
@@ -39,15 +40,13 @@ jobs:
           payout-verifier/tests/test_algora_payout_route_verifier.py
           payout-verifier/tests/test_evidence_producer_batch.py
           payout-verifier/tests/test_bounty_payout_route_verifier.py
-      - name: Run Bounty verifier regression tests
+          payout-verifier/tests/test_clawlancer_task_requirements_verifier.py
+          payout-verifier/tests/test_clawlancer_reward_adapter.py
+          payout-verifier/tests/test_clawlancer_payout_route_verifier.py
+          payout-verifier/tests/test_evidence_producer.py
+          payout-verifier/tests/test_taskmarket_payout_terms_verifier.py
+          payout-verifier/tests/test_intake_evidence_verifier.py
+      - name: Run all mirrored source-specific qualification tests
         env:
           PYTHONPATH: payout-verifier/src:payout-verifier/root
-        run: python -m unittest discover -s payout-verifier/tests -p 'test_bounty_payout_route_verifier.py' -v
-      - name: Run Algora verifier tests
-        env:
-          PYTHONPATH: payout-verifier/src:payout-verifier/root
-        run: python -m unittest discover -s payout-verifier/tests -p 'test_algora_payout_route_verifier.py' -v
-      - name: Run evidence producer integration tests
-        env:
-          PYTHONPATH: payout-verifier/src:payout-verifier/root
-        run: python -m unittest discover -s payout-verifier/tests -p 'test_evidence_producer_batch.py' -v
+        run: python -m unittest discover -s payout-verifier/tests -p 'test_*.py' -v
