@@ -31,7 +31,7 @@ class EvidenceProducerTests(unittest.TestCase):
                                          now=NOW, attestation_key=KEY)
         self.assertTrue(result["reward_verified"])
         self.assertEqual(result["reward"]["amount_minor"], 15000000)
-        self.assertEqual(result["verified_gates"], [])
+        self.assertEqual(result["verified_gates"], ["reward_terms_verified"])
         self.assertEqual(bundle["items"][0]["subject"], URL)
 
     def test_bundle_does_not_claim_funding_or_other_gates(self):
