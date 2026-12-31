@@ -136,6 +136,18 @@ class GitHubEvidenceProducerTests(unittest.IsolatedAsyncioTestCase):
                 canonical_url=CANONICAL, signing_key="weak", observed_at=NOW,
             )
 
+    async def test_redirected_api_response_is_rejected(self):
+        class RedirectedResponse(Response):
+            redirected = True
+            url = "https://untrusted.example/redirected"
+        async def fetch(url):
+            return RedirectedResponse({})
+        with self.assertRaisesRegex(RuntimeError, "github_api_redirect_rejected"):
+            await build_signed_github_task_requirements_bundle(
+                fetch, repository=REPOSITORY, issue_number=ISSUE_NUMBER,
+                canonical_url=CANONICAL, signing_key=KEY, observed_at=NOW,
+            )
+
 
 if __name__ == "__main__":
     unittest.main()
