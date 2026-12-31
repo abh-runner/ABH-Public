@@ -21,8 +21,8 @@ jobs:
         with:
           python-version: "3.12"
       - name: Compile verifier and tests
-        run: python -m py_compile payout-verifier/src/bounty_payout_route_verifier.py payout-verifier/src/intake_evidence_verifier.py payout-verifier/src/evidence_attestation.py payout-verifier/tests/test_bounty_payout_route_verifier.py
+        run: python -m py_compile payout-verifier/src/bounty_payout_route_verifier.py payout-verifier/src/intake_evidence_verifier.py payout-verifier/src/evidence_attestation.py payout-verifier/root/autonomous_bounty_hunter/payout_routing.py payout-verifier/tests/test_bounty_payout_route_verifier.py
       - name: Run focused deterministic tests
         env:
-          PYTHONPATH: payout-verifier/src
+          PYTHONPATH: payout-verifier/src:payout-verifier/root
         run: python -m unittest discover -s payout-verifier/tests -p 'test_bounty_payout_route_verifier.py' -v
