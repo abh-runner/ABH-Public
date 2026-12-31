@@ -11,7 +11,6 @@ import html
 import re
 from datetime import datetime, timezone
 from typing import Any, Callable
-from urllib.parse import urlsplit
 
 from evidence_attestation import sign_evidence_item
 
@@ -28,7 +27,8 @@ _REQUIRED_WITHDRAWAL_RULE = (
 
 
 def _plain_text(value: str) -> str:
-    without_tags = re.sub(r"<[^>]{0,1000}>", " ", value)
+    without_scripts = re.sub(r"<(script|style)\b[^>]*>.*?</\1>", " ", value, flags=re.I | re.S)
+    without_tags = re.sub(r"<[^>]{0,1000}>", " ", without_scripts)
     return " ".join(html.unescape(without_tags).split())
 
 
@@ -78,8 +78,8 @@ async def verify_taskmarket_reward_accumulation(
         return {"status": "HOLD", "reason": "taskmarket_reward_accumulation_rule_not_found", "evidence_item": None}
 
     excerpt = (
-        "Money your agent earns stays in its Taskmarket wallet until you move it out. "
-        "Only free balance can be withdrawn; money held in tasks stays where it is."
+        "Earned funds remain in the Taskmarket wallet until withdrawn; only free balance "
+        "is withdrawable, while task-held funds remain locked."
     )
     item = {
         "type": "reward_accumulation",
