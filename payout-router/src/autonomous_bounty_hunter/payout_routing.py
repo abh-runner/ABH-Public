@@ -23,7 +23,8 @@ PROVIDERS: tuple[Provider, ...] = ("binance", "payoneer", "paypal")
 SIGNATURE_FIELD = "attestation_hmac_sha256"
 SNAPSHOT_TYPE = "payout_method_snapshot"
 SNAPSHOT_VERIFIER = "payout_method_snapshot_verifier"
-DEFAULT_EVIDENCE_MAX_AGE = timedelta(hours=24)
+MAX_EVIDENCE_AGE = timedelta(hours=24)
+DEFAULT_EVIDENCE_MAX_AGE = MAX_EVIDENCE_AGE
 MAX_FUTURE_SKEW = timedelta(seconds=60)
 _CURRENCY_RE = re.compile(r"^[A-Z0-9]{1,12}$")
 _ASSET_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/@#-]{0,255}$")
@@ -217,6 +218,8 @@ class PayoutEvidenceEnvelope:
         current = current.astimezone(timezone.utc)
         if not isinstance(evidence_max_age, timedelta) or evidence_max_age <= timedelta(0):
             raise ValueError("evidence_max_age_must_be_positive")
+        if evidence_max_age > MAX_EVIDENCE_AGE:
+            raise ValueError("evidence_max_age_cannot_exceed_24_hours")
         reason = _snapshot_rejection_reason(
             item, attestation_key, now=current, evidence_max_age=evidence_max_age,
         )
@@ -297,6 +300,8 @@ def select_payout_method(
         raise ValueError("platform_id_invalid")
     if not isinstance(evidence_max_age, timedelta) or evidence_max_age <= timedelta(0):
         raise ValueError("evidence_max_age_must_be_positive")
+    if evidence_max_age > MAX_EVIDENCE_AGE:
+        raise ValueError("evidence_max_age_cannot_exceed_24_hours")
     secret = attestation_key.encode("utf-8") if isinstance(attestation_key, str) else attestation_key
     if not isinstance(secret, bytes) or len(secret) < 32:
         raise ValueError("attestation_key_missing_or_weak")
