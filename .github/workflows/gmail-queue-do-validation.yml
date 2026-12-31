@@ -1,0 +1,32 @@
+name: Gmail queue Durable Object validation
+on:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "candidate/gmail-queue-do/**"
+      - ".github/workflows/gmail-queue-do-validation.yml"
+permissions:
+  contents: read
+concurrency:
+  group: gmail-queue-do-validation
+  cancel-in-progress: true
+jobs:
+  workers-runtime-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout public candidate
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "22"
+      - name: Install local-only Workers test dependencies
+        working-directory: candidate/gmail-queue-do
+        run: npm install --no-package-lock
+      - name: Run Cloudflare Workers Durable Object tests
+        working-directory: candidate/gmail-queue-do
+        run: npm run test:queue-do
