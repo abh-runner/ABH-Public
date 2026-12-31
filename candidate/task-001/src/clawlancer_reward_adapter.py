@@ -5,7 +5,7 @@ from typing import Any
 import re
 from datetime import datetime, timezone
 from urllib.parse import urlsplit
-from intake_evidence_verifier import VERIFIER_BY_TYPE, _valid_time
+from intake_evidence_verifier import _valid_time
 
 API_ORIGIN = "https://clawlancer.ai"
 LISTING_API = f"{API_ORIGIN}/api/listings"
@@ -95,7 +95,7 @@ def clawlancer_listing_to_bundle(
     return {
         "items": [{
             "type": "reward_terms",
-            "verifier": VERIFIER_BY_TYPE["reward_terms"],
+            "verifier": "clawlancer_reward_terms_verifier",
             "verification_run_id": run_id,
             "url": api_url,
             "observed_at": observed_at,
