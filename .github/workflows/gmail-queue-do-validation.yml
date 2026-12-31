@@ -26,7 +26,7 @@ jobs:
           node-version: "22"
       - name: Install local-only Workers test dependencies
         working-directory: candidate/gmail-queue-do
-        run: npm install --no-package-lock
+        run: npm install --no-package-lock --legacy-peer-deps --no-audit --no-fund
       - name: Run Cloudflare Workers Durable Object tests
         working-directory: candidate/gmail-queue-do
         run: npm run test:queue-do
