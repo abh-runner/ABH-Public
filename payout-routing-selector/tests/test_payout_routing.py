@@ -157,6 +157,13 @@ class PayoutRoutingTests(unittest.TestCase):
             self.assertIsNone(result.method)
             self.assertIn("provider_evidence_not_verified", result.reason_codes)
 
+    def test_unsigned_evidence_fails_closed(self):
+        unsigned = replace(evidence(), attestation_hmac_sha256=None)
+        self.assertFalse(verify_payout_evidence(unsigned, KEY))
+        result = self.select([method(proof=unsigned)])
+        self.assertIsNone(result.method)
+        self.assertIn("provider_evidence_not_verified", result.reason_codes)
+
     def test_tampered_evidence_is_rejected(self):
         original = evidence()
         tampered = replace(original, fee_amount=Decimal("0.01"))
