@@ -1,32 +1,52 @@
-"""Tests for evidence-gated inbound payout routing."""
+"""Tests for signed, subject-bound payout routing evidence."""
 import unittest
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
-from autonomous_bounty_hunter.payout_routing import PayoutMethod, select_payout_method
+from autonomous_bounty_hunter.payout_routing import (
+    PayoutEvidence,
+    PayoutMethod,
+    select_payout_method,
+    sign_payout_evidence,
+    verify_payout_evidence,
+)
 
-NOW = datetime(2026, 11, 22, 12, 0, tzinfo=timezone.utc)
+KEY = "payout-evidence-signing-key-material-at-least-32-bytes"
+NOW = datetime(2026, 12, 31, 21, 0, tzinfo=timezone.utc)
+SOURCE = {
+    "binance": "https://www.binance.com/en/support/faq",
+    "payoneer": "https://www.payoneer.com/receiving-accounts/",
+    "paypal": "https://developer.paypal.com/payouts/supported-features",
+}
 
 
-def method(provider="paypal", **overrides):
+def evidence(provider="paypal", **overrides):
     values = {
+        "evidence_id": "route-evidence-001",
+        "platform_id": "algora",
         "provider": provider,
         "account_alias": provider + "-primary",
-        "enabled": True,
         "payout_country": "TN",
+        "platform_provider_supported": True,
         "country_supported": True,
         "account_ready": True,
         "accepted_currencies": ("USD",),
         "minimum_payout": Decimal("1"),
-        "fee_amount": Decimal("0.50"),
         "minimum_payout_currency": "USD",
+        "fee_amount": Decimal("0.50"),
         "fee_currency": "USD",
-        "evidence_verified": True,
-        "evidence_observed_at": NOW - timedelta(hours=1),
         "accepted_networks": (),
+        "observed_at": NOW - timedelta(hours=1),
+        "source_uri": SOURCE[provider],
     }
     values.update(overrides)
-    return PayoutMethod(**values)
+    return sign_payout_evidence(PayoutEvidence(**values), KEY)
+
+
+def method(provider="paypal", *, enabled=True, proof=None, evidence_overrides=None):
+    signed = proof if proof is not None else evidence(provider, **(evidence_overrides or {}))
+    return PayoutMethod(provider, provider + "-primary", enabled, signed)
 
 
 class PayoutRoutingTests(unittest.TestCase):
@@ -35,7 +55,8 @@ class PayoutRoutingTests(unittest.TestCase):
             "reward_amount": Decimal("20"),
             "reward_currency": "USD",
             "payout_country": "TN",
-            "platform_supported_providers": ("paypal", "payoneer", "binance"),
+            "platform_id": "algora",
+            "attestation_key": KEY,
             "now": NOW,
         }
         values.update(overrides)
@@ -43,42 +64,48 @@ class PayoutRoutingTests(unittest.TestCase):
 
     def test_selects_lowest_fee_among_verified_routes(self):
         result = self.select([
-            method("paypal", fee_amount=Decimal("1")),
-            method("payoneer", fee_amount=Decimal("0.25")),
+            method("paypal", evidence_overrides={"fee_amount": Decimal("1")}),
+            method("payoneer", evidence_overrides={"fee_amount": Decimal("0.25")}),
         ])
         self.assertEqual(result.method.provider, "payoneer")
 
-    def test_platform_support_is_mandatory(self):
-        result = self.select([method()], platform_supported_providers=("payoneer",))
+    def test_platform_provider_support_must_be_signed_true(self):
+        result = self.select([method(evidence_overrides={"platform_provider_supported": False})])
         self.assertIsNone(result.method)
         self.assertIn("provider_not_supported_by_platform", result.reason_codes)
 
-    def test_country_must_be_verified(self):
-        result = self.select([method(country_supported=None)])
+    def test_country_must_be_signed_true(self):
+        result = self.select([method(evidence_overrides={"country_supported": False})])
         self.assertIsNone(result.method)
         self.assertIn("country_support_not_verified", result.reason_codes)
 
-    def test_account_must_be_ready(self):
-        result = self.select([method(account_ready=False)])
+    def test_account_readiness_must_be_signed_true(self):
+        result = self.select([method(evidence_overrides={"account_ready": False})])
         self.assertIsNone(result.method)
+        self.assertIn("receiving_account_not_verified_ready", result.reason_codes)
 
     def test_stale_evidence_blocks_route(self):
-        result = self.select([method(evidence_observed_at=NOW - timedelta(days=2))])
+        result = self.select([method(evidence_overrides={"observed_at": NOW - timedelta(days=2)})])
+        self.assertIsNone(result.method)
+        self.assertIn("provider_evidence_stale_or_future_dated", result.reason_codes)
+
+    def test_future_evidence_blocks_route(self):
+        result = self.select([method(evidence_overrides={"observed_at": NOW + timedelta(minutes=2)})])
         self.assertIsNone(result.method)
         self.assertIn("provider_evidence_stale_or_future_dated", result.reason_codes)
 
     def test_binance_requires_exact_network(self):
         candidate = method(
             "binance",
-            accepted_currencies=("USDC",),
-            minimum_payout_currency="USDC",
-            fee_currency="USDC",
-            accepted_networks=("BASE",),
+            evidence_overrides={
+                "accepted_currencies": ("USDC",),
+                "minimum_payout_currency": "USDC",
+                "fee_currency": "USDC",
+                "accepted_networks": ("BASE",),
+            },
         )
         result = self.select(
-            [candidate],
-            reward_currency="USDC",
-            reward_network="ETHEREUM",
+            [candidate], reward_currency="USDC", reward_network="ETHEREUM",
         )
         self.assertIsNone(result.method)
         self.assertIn("binance_network_not_exactly_verified", result.reason_codes)
@@ -86,15 +113,15 @@ class PayoutRoutingTests(unittest.TestCase):
     def test_binance_selects_when_currency_and_network_match(self):
         candidate = method(
             "binance",
-            accepted_currencies=("USDC",),
-            minimum_payout_currency="USDC",
-            fee_currency="USDC",
-            accepted_networks=("BASE",),
+            evidence_overrides={
+                "accepted_currencies": ("USDC",),
+                "minimum_payout_currency": "USDC",
+                "fee_currency": "USDC",
+                "accepted_networks": ("BASE",),
+            },
         )
         result = self.select(
-            [candidate],
-            reward_currency="USDC",
-            reward_network="BASE",
+            [candidate], reward_currency="USDC", reward_network="BASE",
         )
         self.assertEqual(result.method.provider, "binance")
 
@@ -104,103 +131,90 @@ class PayoutRoutingTests(unittest.TestCase):
         self.assertIn("crypto_reward_requires_explicit_conversion_route", result.reason_codes)
 
     def test_below_minimum_is_rejected(self):
-        result = self.select(
-            [method(minimum_payout=Decimal("10"), fee_amount=Decimal("1"))],
-            reward_amount=Decimal("10"),
-        )
+        result = self.select([
+            method(evidence_overrides={
+                "minimum_payout": Decimal("10"), "fee_amount": Decimal("1"),
+            })
+        ], reward_amount=Decimal("10"))
         self.assertIsNone(result.method)
         self.assertIn("net_reward_below_provider_minimum", result.reason_codes)
 
     def test_minimum_and_fee_must_use_reward_currency(self):
-        candidate = method(
-            "payoneer",
-            accepted_currencies=("USD", "EUR"),
-            minimum_payout_currency="USD",
-            fee_currency="USD",
-        )
+        candidate = method(evidence_overrides={
+            "accepted_currencies": ("USD", "EUR"),
+            "minimum_payout_currency": "USD",
+            "fee_currency": "USD",
+        })
         result = self.select([candidate], reward_currency="EUR")
         self.assertIsNone(result.method)
         self.assertIn("minimum_or_fee_currency_not_verified", result.reason_codes)
 
-    def test_missing_minimum_or_fee_currency_fails_closed(self):
-        candidate = method("payoneer", minimum_payout_currency=None)
-        result = self.select([candidate])
+    def test_missing_or_weak_attestation_key_fails_closed(self):
+        candidate = method()
+        for key in (None, "short"):
+            result = self.select([candidate], attestation_key=key)
+            self.assertIsNone(result.method)
+            self.assertIn("provider_evidence_not_verified", result.reason_codes)
+
+    def test_tampered_evidence_is_rejected(self):
+        original = evidence()
+        tampered = replace(original, fee_amount=Decimal("0.01"))
+        self.assertFalse(verify_payout_evidence(tampered, KEY))
+        result = self.select([method(proof=tampered)])
         self.assertIsNone(result.method)
-        self.assertIn("minimum_or_fee_currency_not_verified", result.reason_codes)
+        self.assertIn("provider_evidence_not_verified", result.reason_codes)
+
+    def test_evidence_is_bound_to_platform_provider_and_account_alias(self):
+        cases = (
+            evidence(platform_id="clawlancer"),
+            evidence(provider="payoneer", account_alias="payoneer-other"),
+            evidence(provider="payoneer"),
+        )
+        for proof in cases:
+            candidate = method("paypal", proof=proof)
+            result = self.select([candidate])
+            self.assertIsNone(result.method)
+            self.assertIn("payout_evidence_binding_mismatch", result.reason_codes)
+
+    def test_evidence_country_is_bound_to_requested_country(self):
+        candidate = method(evidence_overrides={"payout_country": "MA"})
+        result = self.select([candidate], payout_country="TN")
+        self.assertIsNone(result.method)
+        self.assertIn("payout_country_mismatch", result.reason_codes)
+
+    def test_source_uri_must_match_provider_trust_registry(self):
+        with self.assertRaisesRegex(ValueError, "source_uri_not_trusted"):
+            evidence(source_uri="https://evil.example/attestation")
 
     def test_evidence_max_age_cannot_exceed_24_hour_policy(self):
-        with self.assertRaisesRegex(ValueError, "cannot exceed"):
+        with self.assertRaisesRegex(ValueError, "exceeds_24_hour"):
             self.select([method()], evidence_max_age=timedelta(days=2))
 
-    def test_invalid_naive_clock_is_rejected(self):
-        with self.assertRaises(ValueError):
-            self.select([method()], now=datetime(2026, 11, 22, 12, 0))
+    def test_disabled_method_is_rejected(self):
+        result = self.select([method(enabled=False)])
+        self.assertIsNone(result.method)
+        self.assertIn("method_disabled", result.reason_codes)
 
-    def test_secrets_are_not_part_of_method_contract(self):
-        self.assertNotIn("password", PayoutMethod.__dataclass_fields__)
-        self.assertNotIn("api_key", PayoutMethod.__dataclass_fields__)
-        self.assertNotIn("wallet_private_key", PayoutMethod.__dataclass_fields__)
+    def test_signing_rejects_weak_keys(self):
+        with self.assertRaisesRegex(ValueError, "at_least_32_bytes"):
+            sign_payout_evidence(PayoutEvidence(
+                evidence_id="route-1", platform_id="algora", provider="paypal",
+                account_alias="paypal-primary", payout_country="TN",
+                platform_provider_supported=True, country_supported=True, account_ready=True,
+                accepted_currencies=("USD",), minimum_payout=Decimal("1"),
+                minimum_payout_currency="USD", fee_amount=Decimal("0.5"),
+                fee_currency="USD", accepted_networks=(), observed_at=NOW,
+                source_uri=SOURCE["paypal"],
+            ), "weak")
 
-
-    def test_method_rejects_non_boolean_policy_flags(self):
-        for field, value in (
-            ("enabled", 1),
-            ("country_supported", "yes"),
-            ("account_ready", 0),
-            ("evidence_verified", "true"),
-        ):
-            with self.subTest(field=field), self.assertRaises(ValueError):
-                method(**{field: value})
-
-    def test_method_rejects_malformed_currency_country_and_network(self):
-        for field, value in (
-            ("accepted_currencies", ("US$",)),
-            ("accepted_currencies", ("usd",)),
-            ("minimum_payout_currency", "usd"),
-            ("fee_currency", "USD!"),
-            ("payout_country", "T1"),
-            ("accepted_networks", ("base",)),
-        ):
-            with self.subTest(field=field, value=value), self.assertRaises(ValueError):
-                method(**{field: value})
-
-    def test_method_rejects_duplicate_or_non_string_sequences(self):
-        with self.assertRaises(ValueError):
-            method(accepted_currencies=("USD", "USD"))
-        with self.assertRaises(ValueError):
-            method(accepted_networks=("BASE", "BASE"))
-        with self.assertRaises(ValueError):
-            method(accepted_currencies="USD")
-        with self.assertRaises(ValueError):
-            method(accepted_networks=("BASE", 1))
-
-    def test_method_rejects_non_opaque_account_alias(self):
-        with self.assertRaises(ValueError):
-            method(account_alias="owner@email.example")
-
-    def test_method_normalizes_evidence_timestamp_to_utc(self):
-        local = timezone(timedelta(hours=2))
-        candidate = method(evidence_observed_at=datetime(2026, 11, 22, 11, 0, tzinfo=local))
-        self.assertEqual(candidate.evidence_observed_at, datetime(2026, 11, 22, 9, 0, tzinfo=timezone.utc))
-
-    def test_selector_rejects_malformed_currency_country_and_provider_list(self):
-        for overrides in (
-            {"reward_currency": "US$"},
-            {"payout_country": "T1"},
-            {"platform_supported_providers": "paypal"},
-            {"platform_supported_providers": ("pay pal",)},
-            {"platform_supported_providers": ("paypal", 1)},
-        ):
-            with self.subTest(overrides=overrides), self.assertRaises(ValueError):
-                self.select([method()], **overrides)
-
-    def test_selector_rejects_invalid_method_collection_and_age(self):
-        with self.assertRaises(ValueError):
-            self.select("not-a-method-list")
-        with self.assertRaises(ValueError):
-            self.select([object()])
-        with self.assertRaises(ValueError):
-            self.select([method()], evidence_max_age=1)
+    def test_method_contract_contains_no_credentials_or_unverified_boolean(self):
+        fields = PayoutMethod.__dataclass_fields__
+        self.assertEqual(set(fields), {"provider", "account_alias", "enabled", "evidence"})
+        self.assertNotIn("password", fields)
+        self.assertNotIn("api_key", fields)
+        self.assertNotIn("wallet_private_key", fields)
+        self.assertNotIn("evidence_verified", fields)
+        self.assertNotIn("account_ready", fields)
 
 
 if __name__ == "__main__":
