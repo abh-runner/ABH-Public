@@ -19,7 +19,7 @@ VERIFIER_BY_TYPE = {
     "funding_proof": "marketplace_funding_verifier",
     "escrow_status": "marketplace_funding_verifier",
     "payment_commitment": "marketplace_funding_verifier",
-    "payout_route": {"clawlancer_payout_route_verifier", "algora_payout_route_verifier", "bounty_payout_route_verifier"},
+    "payout_route": {"clawlancer_payout_route_verifier", "bounty_payout_route_verifier", "algora_payout_route_verifier"},
     "platform_policy": "platform_policy_verifier",
     "scope_document": "task_scope_verifier",
     "acceptance_criteria": "task_scope_verifier",
@@ -57,8 +57,8 @@ TRUSTED_HOSTS_BY_VERIFIER = {
     "github_task_requirements_verifier": {"github.com"},
     "taskmarket_reward_accumulation_verifier": {"docs.taskmarket.dev"},
     "clawlancer_payout_route_verifier": {"clawlancer.ai"},
-    "algora_payout_route_verifier": {"raw.githubusercontent.com"},
     "bounty_payout_route_verifier": {"trybounty.ai"},
+    "algora_payout_route_verifier": {"raw.githubusercontent.com"},
 }
 MAX_EVIDENCE_AGE = timedelta(hours=24)
 MAX_FUTURE_SKEW = timedelta(seconds=60)
