@@ -18,6 +18,7 @@ from typing import Literal
 from urllib.parse import urlsplit
 
 Provider = Literal["binance", "payoneer", "paypal"]
+AssetKind = Literal["fiat", "crypto"]
 PROVIDERS: tuple[Provider, ...] = ("binance", "payoneer", "paypal")
 MAX_EVIDENCE_AGE = timedelta(hours=24)
 _CURRENCY_RE = re.compile(r"^[A-Z0-9]{1,12}$")
@@ -78,6 +79,7 @@ class PayoutEvidence:
     provider: Provider
     account_alias: str
     payout_country: str
+    asset_kind: AssetKind
     platform_provider_supported: bool
     country_supported: bool
     account_ready: bool
@@ -103,6 +105,8 @@ class PayoutEvidence:
             raise ValueError("account_alias_invalid")
         if not isinstance(self.payout_country, str) or not _COUNTRY_RE.fullmatch(self.payout_country):
             raise ValueError("payout_country_invalid")
+        if self.asset_kind not in ("fiat", "crypto"):
+            raise ValueError("asset_kind_invalid")
         for value, name in (
             (self.platform_provider_supported, "platform_provider_supported"),
             (self.country_supported, "country_supported"),
@@ -140,6 +144,13 @@ class PayoutEvidence:
         if len(networks) != len(set(networks)):
             raise ValueError("accepted_networks_duplicate")
         object.__setattr__(self, "accepted_networks", networks)
+        if self.asset_kind == "crypto":
+            if self.provider != "binance":
+                raise ValueError("crypto_evidence_provider_must_be_binance")
+            if not networks:
+                raise ValueError("crypto_evidence_requires_network")
+        elif networks:
+            raise ValueError("fiat_evidence_must_not_list_chain_networks")
 
         if (
             not isinstance(self.observed_at, datetime)
@@ -167,6 +178,7 @@ class PayoutEvidence:
             "provider": self.provider,
             "account_alias": self.account_alias,
             "payout_country": self.payout_country,
+            "asset_kind": self.asset_kind,
             "platform_provider_supported": self.platform_provider_supported,
             "country_supported": self.country_supported,
             "account_ready": self.account_ready,
@@ -242,6 +254,7 @@ def select_payout_method(
     *,
     reward_amount: Decimal,
     reward_currency: str,
+    reward_asset_kind: AssetKind,
     payout_country: str,
     platform_id: str,
     attestation_key: str | bytes | None,
@@ -261,6 +274,8 @@ def select_payout_method(
         raise ValueError("reward_amount_must_be_positive_finite_decimal")
     if not isinstance(reward_currency, str) or not _CURRENCY_RE.fullmatch(reward_currency):
         raise ValueError("reward_currency_invalid")
+    if reward_asset_kind not in ("fiat", "crypto"):
+        raise ValueError("reward_asset_kind_invalid")
     if not isinstance(payout_country, str) or not _COUNTRY_RE.fullmatch(payout_country):
         raise ValueError("payout_country_invalid")
     if not isinstance(platform_id, str) or not _PROVIDER_ID_RE.fullmatch(platform_id):
@@ -311,6 +326,10 @@ def select_payout_method(
             reason = "receiving_account_not_verified_ready"
         elif reward_currency not in evidence.accepted_currencies:
             reason = "reward_currency_not_accepted"
+        elif reward_asset_kind == "crypto" and method.provider != "binance":
+            reason = "crypto_reward_requires_explicit_conversion_route"
+        elif evidence.asset_kind != reward_asset_kind:
+            reason = "reward_asset_kind_mismatch"
         elif (
             evidence.minimum_payout_currency != reward_currency
             or evidence.fee_currency != reward_currency
@@ -318,12 +337,12 @@ def select_payout_method(
             reason = "minimum_or_fee_currency_not_verified"
         elif evidence.fee_amount > reward_amount or reward_amount - evidence.fee_amount < evidence.minimum_payout:
             reason = "net_reward_below_provider_minimum"
-        elif method.provider == "binance" and (
-            not reward_network or reward_network not in evidence.accepted_networks
-        ):
+        elif reward_asset_kind == "crypto" and not reward_network:
+            reason = "crypto_reward_network_required"
+        elif reward_asset_kind == "crypto" and reward_network not in evidence.accepted_networks:
             reason = "binance_network_not_exactly_verified"
-        elif method.provider != "binance" and reward_network is not None:
-            reason = "crypto_reward_requires_explicit_conversion_route"
+        elif reward_asset_kind == "fiat" and reward_network is not None:
+            reason = "fiat_reward_network_not_allowed"
 
         if reason:
             rejected.append((method.account_alias, reason))
