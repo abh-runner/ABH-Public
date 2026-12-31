@@ -368,7 +368,13 @@ describe("GmailCommandQueueDurableObject in the Cloudflare Workers runtime", () 
       nonce: "nonce_abcdefghijklmnop", requestId: "request_abcdefghijklmnop",
       nowMs: 2_000, expiresAtMs: 62_000,
     });
-    expect(replay.body.claimed).toBe(false);
+    expect(replay.body.claimed).toBe(true);
+    await evictDurableObject(stub);
+    const persistedReplay = await post(stub, "/internal/replay/claim", {
+      nonce: "nonce_abcdefghijklmnop", requestId: "request_abcdefghijklmnop",
+      nowMs: 2_001, expiresAtMs: 62_001,
+    });
+    expect(persistedReplay.body.claimed).toBe(false);
   });
 
 });
