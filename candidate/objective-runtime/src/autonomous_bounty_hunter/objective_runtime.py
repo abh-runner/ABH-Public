@@ -334,11 +334,44 @@ class ObjectiveRuntimeStore:
         return enqueue_browser_ai_job(self.queue, **request)
 
     def add_evidence(self, **record: Any) -> dict[str, Any]:
-        """Attach a source-backed record to a task in this durable database."""
-        return self.evidence.add(**record)
+        """Append evidence using the current main EvidenceLedger contract.
+
+        New evidence always starts UNVERIFIED. Legacy callers may pass an
+        explicit UNVERIFIED marker, but cannot promote a record via this API.
+        """
+        from datetime import datetime, timezone
+
+        values = dict(record)
+        requested_status = values.pop("status", "UNVERIFIED")
+        if requested_status not in (None, "UNVERIFIED"):
+            raise ValueError("objective_evidence_must_start_unverified")
+        notes = values.pop("notes", None)
+        if "source_url" in values and "source_uri" not in values:
+            values["source_uri"] = values.pop("source_url")
+        observed_at = values.get("observed_at")
+        if observed_at is None:
+            values["observed_at"] = datetime.now(timezone.utc)
+        elif isinstance(observed_at, str):
+            parsed = datetime.fromisoformat(observed_at.replace("Z", "+00:00"))
+            if parsed.tzinfo is None or parsed.utcoffset() is None:
+                raise ValueError("evidence_observed_at_must_be_timezone_aware")
+            values["observed_at"] = parsed
+        if notes:
+            excerpt = values.get("excerpt", "")
+            values["excerpt"] = (str(excerpt) + "\n" + str(notes)).strip() if excerpt else str(notes)
+        try:
+            result = self.evidence.add(**values)
+            self.queue.connection.commit()
+            return result
+        except Exception:
+            self.queue.connection.rollback()
+            raise
 
     def list_evidence(self, task_id: str, *, claim: str | None = None) -> list[dict[str, Any]]:
-        return self.evidence.list_for_task(task_id, claim=claim)
+        records = self.evidence.list_for_task(task_id)
+        if claim is not None:
+            records = [record for record in records if record.get("claim") == claim]
+        return records
 
     def close(self) -> None:
         if self._owns_queue:
