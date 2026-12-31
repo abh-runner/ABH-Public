@@ -116,6 +116,7 @@ async def build_signed_github_task_requirements_bundle(fetcher:Any,*,repository:
   requirements=candidate.get("requirements") if isinstance(candidate,dict) else None
   if (isinstance(candidate,dict) and candidate.get("availability")=="OPEN_UNCLAIMED"
       and candidate.get("funder_platform")=="algora"
+      and isinstance(candidate.get("reward"),dict)
       and isinstance(requirements,dict) and requirements.get("status")=="VERIFIED"):
    source_hash=hashlib.sha256(canonical_url.encode("utf-8")).hexdigest()[:12]
    run_hash=hashlib.sha256((run_id or str(uuid.uuid4())).encode("utf-8")).hexdigest()[:16]
