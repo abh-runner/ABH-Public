@@ -1,0 +1,53 @@
+name: Algora payout route and producer validation
+on:
+  push:
+    branches:
+      - test/public-validation-fixtures-consolidated-v2
+    paths:
+      - "payout-verifier/src/**"
+      - "payout-verifier/tests/**"
+      - "payout-verifier/root/**"
+      - ".github/workflows/algora-payout-route-validation.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  algora-payout-route-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Checkout synthetic validation fixtures
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Set up Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: "3.12"
+      - name: Compile exact mirrored modules
+        run: >-
+          python -m py_compile
+          payout-verifier/src/intake_evidence_verifier.py
+          payout-verifier/src/algora_payout_route_verifier.py
+          payout-verifier/src/evidence_producer.py
+          payout-verifier/src/github_task_requirements_verifier.py
+          payout-verifier/src/clawlancer_payout_route_verifier.py
+          payout-verifier/src/clawlancer_reward_adapter.py
+          payout-verifier/src/taskmarket_payout_terms_verifier.py
+          payout-verifier/src/bounty_payout_route_verifier.py
+          payout-verifier/src/evidence_attestation.py
+          payout-verifier/root/autonomous_bounty_hunter/__init__.py
+          payout-verifier/root/autonomous_bounty_hunter/open_task_verifier.py
+          payout-verifier/tests/test_algora_payout_route_verifier.py
+          payout-verifier/tests/test_evidence_producer_batch.py
+          payout-verifier/tests/test_bounty_payout_route_verifier.py
+      - name: Run Bounty verifier regression tests
+        env:
+          PYTHONPATH: payout-verifier/src:payout-verifier/root
+        run: python -m unittest discover -s payout-verifier/tests -p 'test_bounty_payout_route_verifier.py' -v
+      - name: Run Algora verifier tests
+        env:
+          PYTHONPATH: payout-verifier/src:payout-verifier/root
+        run: python -m unittest discover -s payout-verifier/tests -p 'test_algora_payout_route_verifier.py' -v
+      - name: Run evidence producer integration tests
+        env:
+          PYTHONPATH: payout-verifier/src:payout-verifier/root
+        run: python -m unittest discover -s payout-verifier/tests -p 'test_evidence_producer_batch.py' -v
