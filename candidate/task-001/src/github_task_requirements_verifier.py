@@ -21,12 +21,12 @@ MAX_COMMENT_BODY_BYTES = 20_000
 MAX_COMMENTS = 100
 MAX_RESPONSE_BYTES = 1_000_000
 _REQUIREMENT_HEADING = re.compile(
-    r"(?im)^\\s{0,3}#{1,6}\\s*(?:requirements?|acceptance criteria|expected behavior|"
-    r"steps to reproduce|steps to solve|definition of done|what needs to be done)\\b"
+    r"(?im)^\s{0,3}#{1,6}\s*(?:requirements?|acceptance criteria|expected behavior|"
+    r"steps to reproduce|steps to solve|definition of done|what needs to be done)\b"
 )
 _REQUIREMENT_ACTION = re.compile(
-    r"\\b(?:implement|add|fix|update|remove|support|ensure|allow|prevent|reproduce|"
-    r"should|must|when|then|expected behavior)\\b", re.I
+    r"\b(?:implement|add|fix|update|remove|support|ensure|allow|prevent|reproduce|"
+    r"should|must|when|then|expected behavior)\b", re.I
 )
 _REPOSITORY = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 _RUN_ID = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
@@ -50,7 +50,7 @@ def _requirements_excerpt(value: Any) -> str | None:
         return None
     if _REQUIREMENT_HEADING.search(normalized):
         return " ".join(normalized.split())[:400]
-    has_bullets = bool(re.search(r"(?m)^\\s*[-*]\\s+\\S", normalized))
+    has_bullets = bool(re.search(r"(?m)^\s*[-*]\s+\S", normalized))
     if has_bullets and len(normalized) >= 100 and _REQUIREMENT_ACTION.search(normalized):
         return " ".join(normalized.split())[:400]
     return None
