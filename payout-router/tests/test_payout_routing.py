@@ -13,6 +13,7 @@ from autonomous_bounty_hunter.payout_routing import (
 )
 
 KEY = "payout-router-snapshot-test-key-material-at-least-32-bytes"
+BASE_USDC_ASSET = "eip155:8453/erc20:0x1111111111111111111111111111111111111111"
 NOW = datetime(2026, 12, 31, 20, 0, tzinfo=timezone.utc)
 
 
@@ -49,6 +50,7 @@ def snapshot(provider="paypal", **overrides):
         "account_owner_verified": True,
         "accepted_currencies": ["USD"],
         "terms_currency": "USD",
+        "asset_id": BASE_USDC_ASSET if provider == "binance" else "USD",
         "minimum_payout": "1",
         "fee_amount": "0.50",
         "accepted_networks": ["BASE"] if provider == "binance" else [],
@@ -76,6 +78,7 @@ class PayoutRoutingTests(unittest.TestCase):
         values = {
             "reward_amount": Decimal("20"),
             "reward_currency": "USD",
+            "reward_asset_id": "USD",
             "payout_country": "TN",
             "platform_id": "taskmarket",
             "attestation_key": KEY,
@@ -133,11 +136,18 @@ class PayoutRoutingTests(unittest.TestCase):
 
     def test_binance_requires_an_exact_asset_network_match(self):
         candidate = method("binance", accepted_currencies=["USDC"], terms_currency="USDC")
-        result = self.select([candidate], reward_currency="USDC", reward_network="ETHEREUM")
+        result = self.select([candidate], reward_currency="USDC", reward_asset_id=BASE_USDC_ASSET, reward_network="ETHEREUM")
         self.assertIsNone(result.method)
         self.assertIn("binance_network_not_exactly_verified", result.reason_codes)
-        result = self.select([candidate], reward_currency="USDC", reward_network="BASE")
+        result = self.select([candidate], reward_currency="USDC", reward_asset_id=BASE_USDC_ASSET, reward_network="BASE")
         self.assertEqual(result.method.provider, "binance")
+
+    def test_crypto_asset_contract_is_bound_exactly_even_when_symbol_and_network_match(self):
+        candidate = method("binance", accepted_currencies=["USDC"], terms_currency="USDC")
+        wrong_contract = "eip155:8453/erc20:0x2222222222222222222222222222222222222222"
+        result = self.select([candidate], reward_currency="USDC", reward_asset_id=wrong_contract, reward_network="BASE")
+        self.assertIsNone(result.method)
+        self.assertIn("reward_asset_not_exactly_verified", result.reason_codes)
 
     def test_fiat_providers_do_not_implicitly_convert_crypto(self):
         result = self.select([method()], reward_network="BASE")
@@ -221,6 +231,7 @@ class PayoutRoutingTests(unittest.TestCase):
         valid = method()
         for overrides in (
             {"reward_currency": "US$"},
+            {"reward_asset_id": "USDC token"},
             {"payout_country": "T1"},
             {"platform_id": "Task Market"},
             {"reward_network": "base"},
