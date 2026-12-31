@@ -94,6 +94,20 @@ class TaskmarketRewardAccumulationVerifierTests(unittest.IsolatedAsyncioTestCase
             self.assertEqual(result["status"], "HOLD")
             self.assertIsNone(result["evidence_item"])
 
+    async def test_hidden_script_text_does_not_count_as_terms(self):
+        async def fetch(_):
+            return Response(
+                "<html><script>" + DOCUMENT + "</script><body>Ordinary page text.</body></html>"
+            )
+
+        result = await verify_taskmarket_reward_accumulation(
+            fetch, canonical_url=CANONICAL, verification_run_id="run-hidden",
+            signing_key=KEY, now=NOW,
+        )
+        self.assertEqual(result["status"], "HOLD")
+        self.assertEqual(result["reason"], "taskmarket_reward_accumulation_rule_not_found")
+        self.assertIsNone(result["evidence_item"])
+
     async def test_missing_key_does_not_sign(self):
         async def fetch(_):
             return Response()
