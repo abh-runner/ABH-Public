@@ -140,8 +140,11 @@ class Tests(unittest.IsolatedAsyncioTestCase):
   async def terms_fetch(url):
    terms_urls.append(url)
    return TermsResp()
+  async def wrong_clawlancer_fetch(_):
+   raise AssertionError("Clawlancer verifier must not run for Taskmarket rows")
   result=await run_evidence_batch(db,fetcher=lambda _:None,taskmarket_fetcher=api_fetch,
-   taskmarket_terms_fetcher=terms_fetch,signing_key=KEY,now=NOW,limit=1,run_id="taskmarket terms run with spaces")
+   clawlancer_terms_fetcher=wrong_clawlancer_fetch,taskmarket_terms_fetcher=terms_fetch,
+   signing_key=KEY,now=NOW,limit=1,run_id="taskmarket terms run with spaces")
   self.assertEqual(api_urls,[api_url])
   self.assertEqual(terms_urls,[TASKMARKET_WITHDRAWALS_URL])
   self.assertEqual(result["produced"],1)
