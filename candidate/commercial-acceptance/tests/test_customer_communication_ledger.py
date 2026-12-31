@@ -31,6 +31,12 @@ class Statement:
         self.db.commit()
         return {"meta": {"changes": cursor.rowcount}}
 
+    async def all(self):
+        cursor = self.db.execute(self.sql, self.params)
+        rows = cursor.fetchall()
+        self.db.commit()
+        return {"results": [dict(row) for row in rows], "meta": {"changes": cursor.rowcount}}
+
 
 class SQLiteD1:
     def __init__(self, path):
