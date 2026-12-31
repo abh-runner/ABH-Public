@@ -12,11 +12,14 @@ from intake_evidence_verifier import validate_evidence_bundle
 from github_task_requirements_verifier import has_task_requirements, verify_github_task_requirements
 from taskmarket_payout_terms_verifier import verify_taskmarket_reward_accumulation
 from clawlancer_payout_route_verifier import verify_clawlancer_payout_route
+from algora_payout_route_verifier import verify_algora_payout_route
+from autonomous_bounty_hunter.open_task_verifier import verify_github_bounty_issue
 PRODUCER_VERSION="0.1.0"
 CLAWLANCER_TERMS_PRODUCER_VERSION="0.2.0"
 CLAWLANCER_ORIGIN="https://clawlancer.ai"
 MAX_BATCH=25
 GITHUB_ISSUES_PRODUCER_VERSION="0.1.0"
+GITHUB_ISSUES_ALGORA_PRODUCER_VERSION="0.2.0"
 MAX_GITHUB_RESPONSE_BYTES=1_000_000
 
 def build_signed_clawlancer_bundle(listing_payload: Any, *, http_status: int, api_url: str,
@@ -39,7 +42,7 @@ def build_signed_clawlancer_bundle(listing_payload: Any, *, http_status: int, ap
 
 async def build_signed_github_task_requirements_bundle(fetcher:Any,*,repository:str,issue_number:int,
  canonical_url:str,signing_key:str|bytes,observed_at:datetime|None=None,
- run_id:str|None=None)->dict[str,Any]:
+ run_id:str|None=None,algora_terms_fetcher:Any|None=None)->dict[str,Any]:
  """Fetch only official GitHub API records and sign source-bound task requirements.
 
  The injected fetcher must perform read-only GET requests and return a response
@@ -91,10 +94,11 @@ async def build_signed_github_task_requirements_bundle(fetcher:Any,*,repository:
    raise RuntimeError("github_api_json_invalid") from exc
   cache[url]=payload
   return payload
- await fetch_payload(repo_url)
+ repo_payload=await fetch_payload(repo_url)
  issue_payload=await fetch_payload(issue_url)
- if not isinstance(issue_payload,dict) or not has_task_requirements(issue_payload.get("body")):
-  await fetch_payload(comments_url)
+ comments_payload=[]
+ if not isinstance(issue_payload,dict) or not has_task_requirements(issue_payload.get("body")) or algora_terms_fetcher is not None:
+  comments_payload=await fetch_payload(comments_url)
  def cached_fetch(url:str)->Any:
   if url not in cache: raise RuntimeError("github_verifier_requested_uncached_url")
   return cache[url]
@@ -104,9 +108,27 @@ async def build_signed_github_task_requirements_bundle(fetcher:Any,*,repository:
   attestation_key=signing_key,now=observed,
  )
  item=evidence.get("evidence_item") if evidence.get("status")=="VERIFIED" else None
- bundle={"items":[item] if isinstance(item,dict) else [],"reward":None,
-  "producer_version":GITHUB_ISSUES_PRODUCER_VERSION,"produced_at":stamp,
-  "issues":[] if isinstance(item,dict) else [str(evidence.get("reason","github_task_requirements_unverified"))]}
+ items=[item] if isinstance(item,dict) else []
+ issues=[] if isinstance(item,dict) else [str(evidence.get("reason","github_task_requirements_unverified"))]
+ producer_version=GITHUB_ISSUES_ALGORA_PRODUCER_VERSION if algora_terms_fetcher is not None else GITHUB_ISSUES_PRODUCER_VERSION
+ if algora_terms_fetcher is not None:
+  candidate=verify_github_bounty_issue(issue_payload,comments_payload,repo_payload,now=observed)
+  requirements=candidate.get("requirements") if isinstance(candidate,dict) else None
+  if (isinstance(candidate,dict) and candidate.get("availability")=="OPEN_UNCLAIMED"
+      and candidate.get("funder_platform")=="algora"
+      and isinstance(requirements,dict) and requirements.get("status")=="VERIFIED"):
+   source_hash=hashlib.sha256(canonical_url.encode("utf-8")).hexdigest()[:12]
+   run_hash=hashlib.sha256((run_id or str(uuid.uuid4())).encode("utf-8")).hexdigest()[:16]
+   route=await verify_algora_payout_route(
+    algora_terms_fetcher,canonical_url=canonical_url,
+    verification_run_id=f"algora-payout-{source_hash}-{run_hash}",
+    signing_key=signing_key,now=observed)
+   if isinstance(route.get("evidence_item"),dict):
+    items.append(route["evidence_item"])
+   else:
+    issues.append("algora_payout_route_unverified")
+ bundle={"items":items,"reward":None,"producer_version":producer_version,
+  "produced_at":stamp,"issues":issues}
  verdict=validate_evidence_bundle(bundle,expected_subject=canonical_url,now=observed,attestation_key=signing_key)
  bundle["validation"]={"status":verdict["status"],"verified_gates":verdict["verified_gates"],"issues":verdict["issues"]}
  return bundle
@@ -132,7 +154,8 @@ async def persist_evidence_bundle(database:Any,*,intake_id:str,source:str,source
 
 async def run_evidence_batch(database:Any,*,fetcher:Any,signing_key:str|bytes,
  clawlancer_terms_fetcher:Any|None=None,taskmarket_fetcher:Any|None=None,taskmarket_terms_fetcher:Any|None=None,
- github_fetcher:Any|None=None,now:datetime|None=None,limit:int=5,run_id:str|None=None)->dict[str,Any]:
+ github_fetcher:Any|None=None,algora_terms_fetcher:Any|None=None,
+ now:datetime|None=None,limit:int=5,run_id:str|None=None)->dict[str,Any]:
  if isinstance(limit,bool) or not isinstance(limit,int) or not 1<=limit<=MAX_BATCH: raise ValueError("evidence_batch_limit_invalid")
  if not signing_key or len(signing_key)<32: raise ValueError("evidence_signing_key_missing_or_weak")
  observed=now or datetime.now(timezone.utc)
@@ -141,13 +164,14 @@ async def run_evidence_batch(database:Any,*,fetcher:Any,signing_key:str|bytes,
  batch_run_id=run_id or ("abh-evidence-batch-"+uuid.uuid4().hex)
  clawlancer_producer_version=(CLAWLANCER_TERMS_PRODUCER_VERSION if clawlancer_terms_fetcher is not None else PRODUCER_VERSION)
  taskmarket_producer_version=(TASKMARKET_TERMS_PRODUCER_VERSION if taskmarket_terms_fetcher is not None else TASKMARKET_PRODUCER_VERSION)
+ github_issues_producer_version=(GITHUB_ISSUES_ALGORA_PRODUCER_VERSION if algora_terms_fetcher is not None else GITHUB_ISSUES_PRODUCER_VERSION)
  cutoff=(observed.astimezone(timezone.utc)-timedelta(hours=12)).isoformat()
  source_filter="'clawlancer','taskmarket','github_issues'" if github_fetcher is not None else "'clawlancer','taskmarket'"
  q=await database.prepare(f"""SELECT i.intake_id,i.source,i.source_id,i.canonical_url
  FROM abh_unified_intake i WHERE i.source IN ({source_filter}) AND i.queue_status IN ('QUEUED','HOLD')
  AND NOT EXISTS(SELECT 1 FROM abh_evidence_bundles b WHERE b.intake_id=i.intake_id AND b.produced_at>=?
  AND b.producer_version=CASE WHEN i.source='taskmarket' THEN ? WHEN i.source='github_issues' THEN ? ELSE ? END)
- ORDER BY i.priority_score DESC,i.last_seen_at DESC LIMIT ?""").bind(cutoff,taskmarket_producer_version,GITHUB_ISSUES_PRODUCER_VERSION,clawlancer_producer_version,limit).all()
+ ORDER BY i.priority_score DESC,i.last_seen_at DESC LIMIT ?""").bind(cutoff,taskmarket_producer_version,github_issues_producer_version,clawlancer_producer_version,limit).all()
  rows=getattr(q,"results",None)
  if not isinstance(rows,list): raise RuntimeError("evidence_batch_query_invalid")
  produced=[]; failed=0
@@ -176,7 +200,7 @@ async def run_evidence_batch(database:Any,*,fetcher:Any,signing_key:str|bytes,
     bundle=await build_signed_github_task_requirements_bundle(
      source_fetcher,repository=github_repository,issue_number=github_issue_number,
      canonical_url=url,signing_key=signing_key,observed_at=observed,
-     run_id=f"{batch_run_id}:github:{source_hash}")
+     run_id=f"{batch_run_id}:github:{source_hash}",algora_terms_fetcher=algora_terms_fetcher)
    else:
     response=await source_fetcher(api_url); payload=json.loads(await response.text())
    if source=="clawlancer":
@@ -219,7 +243,7 @@ async def run_evidence_batch(database:Any,*,fetcher:Any,signing_key:str|bytes,
    # Persist a sanitized HOLD attempt so a transient bad row cannot monopolize
    # every bounded batch. Never store exception messages, URLs, or credentials.
    failed+=1
-   bundle={"items":[],"reward":None,"producer_version":clawlancer_producer_version if source=="clawlancer" else taskmarket_producer_version if source=="taskmarket" else GITHUB_ISSUES_PRODUCER_VERSION if source=="github_issues" else PRODUCER_VERSION,
+   bundle={"items":[],"reward":None,"producer_version":clawlancer_producer_version if source=="clawlancer" else taskmarket_producer_version if source=="taskmarket" else github_issues_producer_version if source=="github_issues" else PRODUCER_VERSION,
     "produced_at":observed.astimezone(timezone.utc).isoformat(),
     "issues":[f"producer_attempt_failed:{type(exc).__name__}"],"producer_run_id":batch_run_id,
     "validation":{"status":"HOLD","verified_gates":[],"issues":["producer_attempt_failed"]}}
