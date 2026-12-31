@@ -1,4 +1,5 @@
 name: Payout-routing selector validation
+# Re-run after fixture correction: exact private/public source and test blobs now match.
 on:
   push:
     branches:
