@@ -1,6 +1,5 @@
 import unittest
 from datetime import datetime, timezone
-from types import SimpleNamespace
 
 from intake_evidence_verifier import validate_evidence_bundle
 from taskmarket_payout_terms_verifier import (
