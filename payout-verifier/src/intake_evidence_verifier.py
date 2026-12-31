@@ -11,6 +11,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from evidence_attestation import verify_evidence_item
+from autonomous_bounty_hunter.payout_routing import TaskRewardEvidenceEnvelope
 
 ASSET_CODE_RE = re.compile(r"[A-Z0-9][A-Z0-9._-]{0,31}")
 VERIFIER_BY_TYPE = {
@@ -34,6 +35,10 @@ VERIFIER_BY_TYPE = {
     "kyc_requirement_disclosure": "marketplace_terms_verifier",
     "minimum_cashout": "marketplace_payout_verifier",
     "reward_accumulation": "taskmarket_reward_accumulation_verifier",
+    "taskmarket_task_reward_snapshot": "taskmarket_task_reward_verifier",
+    "clawlancer_task_reward_snapshot": "clawlancer_task_reward_verifier",
+    "bounty_task_reward_snapshot": "bounty_task_reward_verifier",
+    "algora_task_reward_snapshot": "algora_task_reward_verifier",
 }
 GATE_TYPES = {
     "canonical_verified": {"canonical_open", "canonical_status"},
@@ -50,6 +55,10 @@ GATE_TYPES = {
     "kyc_disclosure_verified": {"kyc_requirement_disclosure"},
     "minimum_cashout_verified": {"minimum_cashout"},
     "reward_accumulation_verified": {"reward_accumulation"},
+    "task_reward_verified": {
+        "taskmarket_task_reward_snapshot", "clawlancer_task_reward_snapshot",
+        "bounty_task_reward_snapshot", "algora_task_reward_snapshot",
+    },
 }
 TRUSTED_HOSTS_BY_VERIFIER = {
     "github_issue_verifier": {"github.com", "api.github.com"},
@@ -61,6 +70,10 @@ TRUSTED_HOSTS_BY_VERIFIER = {
     "clawlancer_reward_terms_verifier": {"clawlancer.ai"},
     "algora_payout_route_verifier": {"raw.githubusercontent.com"},
     "bounty_payout_route_verifier": {"trybounty.ai"},
+    "taskmarket_task_reward_verifier": {"taskmarket.dev", "api.taskmarket.dev", "basescan.org", "explore.tempo.xyz"},
+    "clawlancer_task_reward_verifier": {"clawlancer.ai", "basescan.org"},
+    "bounty_task_reward_verifier": {"trybounty.ai", "docs.trybounty.ai", "github.com", "api.github.com"},
+    "algora_task_reward_verifier": {"algora.io", "github.com", "api.github.com", "raw.githubusercontent.com"},
 }
 MAX_EVIDENCE_AGE = timedelta(hours=24)
 MAX_FUTURE_SKEW = timedelta(seconds=60)
@@ -139,6 +152,17 @@ def validate_evidence_bundle(
                 or not verify_evidence_item(item, attestation_key)):
             issues.append(f"evidence_item_{index}_invalid_untrusted_or_unsigned")
             continue
+        if evidence_type in {
+            "taskmarket_task_reward_snapshot", "clawlancer_task_reward_snapshot",
+            "bounty_task_reward_snapshot", "algora_task_reward_snapshot",
+        }:
+            try:
+                TaskRewardEvidenceEnvelope.from_signed_item(
+                    item, attestation_key=attestation_key, now=now,
+                )
+            except ValueError:
+                issues.append(f"evidence_item_{index}_task_reward_schema_or_signature_invalid")
+                continue
         valid_items.append(item)
     facts = {gate: any(item.get("type") in types for item in valid_items)
              for gate, types in GATE_TYPES.items()}
