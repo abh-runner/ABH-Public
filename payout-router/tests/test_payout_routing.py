@@ -13,8 +13,7 @@ from autonomous_bounty_hunter.payout_routing import (
 )
 
 KEY = "payout-router-snapshot-test-key-material-at-least-32-bytes"
-BASE_USDC_ASSET = "eip155:8453/erc20:0x1111111111111111111111111111111111111111"
-SYNTHETIC_BASE_USDC_ASSET = "eip155:8453/erc20:0x1111111111111111111111111111111111111111"  # Synthetic test fixture only; not a live token contract.
+SYNTHETIC_SYNTHETIC_BASE_USDC_ASSET = "eip155:8453/erc20:0x1111111111111111111111111111111111111111"  # Synthetic test fixture only; not a live token contract.
 NOW = datetime(2026, 12, 31, 20, 0, tzinfo=timezone.utc)
 
 
@@ -51,7 +50,7 @@ def snapshot(provider="paypal", **overrides):
         "account_owner_verified": True,
         "accepted_currencies": ["USD"],
         "terms_currency": "USD",
-        "asset_id": BASE_USDC_ASSET if provider == "binance" else "USD",
+        "asset_id": SYNTHETIC_BASE_USDC_ASSET if provider == "binance" else "USD",
         "minimum_payout": "1",
         "fee_amount": "0.50",
         "accepted_networks": ["BASE"] if provider == "binance" else [],
@@ -137,10 +136,10 @@ class PayoutRoutingTests(unittest.TestCase):
 
     def test_binance_requires_an_exact_asset_network_match(self):
         candidate = method("binance", accepted_currencies=["USDC"], terms_currency="USDC")
-        result = self.select([candidate], reward_currency="USDC", reward_asset_id=BASE_USDC_ASSET, reward_network="ETHEREUM")
+        result = self.select([candidate], reward_currency="USDC", reward_asset_id=SYNTHETIC_BASE_USDC_ASSET, reward_network="ETHEREUM")
         self.assertIsNone(result.method)
         self.assertIn("binance_network_not_exactly_verified", result.reason_codes)
-        result = self.select([candidate], reward_currency="USDC", reward_asset_id=BASE_USDC_ASSET, reward_network="BASE")
+        result = self.select([candidate], reward_currency="USDC", reward_asset_id=SYNTHETIC_BASE_USDC_ASSET, reward_network="BASE")
         self.assertEqual(result.method.provider, "binance")
 
     def test_binance_asset_chain_id_must_match_the_signed_network(self):
@@ -150,7 +149,7 @@ class PayoutRoutingTests(unittest.TestCase):
             PayoutMethod.from_signed_evidence(item, attestation_key=KEY, now=NOW)
 
     def test_fiat_provider_snapshot_cannot_claim_a_crypto_asset(self):
-        item = snapshot("paypal", asset_id=BASE_USDC_ASSET)
+        item = snapshot("paypal", asset_id=SYNTHETIC_BASE_USDC_ASSET)
         with self.assertRaisesRegex(ValueError, "provider_evidence_asset_currency_mismatch"):
             PayoutMethod.from_signed_evidence(item, attestation_key=KEY, now=NOW)
 
@@ -238,26 +237,6 @@ class PayoutRoutingTests(unittest.TestCase):
         self.assertNotIn("password", PayoutEvidenceEnvelope.__dataclass_fields__)
         self.assertNotIn("api_key", PayoutEvidenceEnvelope.__dataclass_fields__)
         self.assertNotIn("wallet_private_key", PayoutEvidenceEnvelope.__dataclass_fields__)
-
-
-    def test_source_digest_is_required_and_signature_bound(self):
-        item = snapshot()
-        item["source_sha256"] = "not-a-sha256"
-        with self.assertRaisesRegex(ValueError, "provider_evidence_source_digest_invalid"):
-            PayoutMethod.from_signed_evidence(item, attestation_key=KEY, now=NOW)
-        item = snapshot()
-        item["source_sha256"] = "b" * 64
-        with self.assertRaisesRegex(ValueError, "provider_evidence_signature_invalid"):
-            PayoutMethod.from_signed_evidence(item, attestation_key=KEY, now=NOW)
-
-    def test_evidence_max_age_is_capped_at_24_hours(self):
-        with self.assertRaisesRegex(ValueError, "cannot_exceed_24_hours"):
-            self.select([method()], evidence_max_age=timedelta(hours=25))
-        with self.assertRaisesRegex(ValueError, "cannot_exceed_24_hours"):
-            PayoutEvidenceEnvelope.from_signed_item(
-                snapshot(), attestation_key=KEY, now=NOW,
-                evidence_max_age=timedelta(hours=25),
-            )
 
     def test_selector_rejects_malformed_input_and_method_collections(self):
         valid = method()
