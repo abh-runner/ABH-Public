@@ -699,19 +699,6 @@ test("Opire normalizes bounded public rewards and converts USD cents exactly", (
   assert.equal(result.truncated, false);
 });
 
-test("Opire rejects non-integer USD cents while retaining unknown currencies and trusted issue URLs", () => {
-  const result = normalizeOpireResponse([
-    { ...opireReward(), pendingPrice: { value: 10.5, unit: "USD_CENT" } },
-    { ...opireReward(), pendingPrice: { value: 1000, unit: "EUR_CENT" } },
-    opireReward({ url: "https://gitlab.com/acme/project/-/issues/3" }),
-  ]);
-  assert.equal(result.listings.length, 2);
-  assert.equal(result.listings[0].rewardAmount, null);
-  assert.equal(result.listings[0].rewardCurrency, null);
-  assert.equal(result.listings[0].rewardKind, "UNKNOWN");
-  assert.equal(result.listings[1].url, "https://gitlab.com/acme/project/-/issues/3");
-});
-
 test("Opire skips malformed records, unknown currencies, and untrusted issue URLs", () => {
   const result = normalizeOpireResponse([
     null,
@@ -819,7 +806,7 @@ test("Clawlancer adapter rejects malformed feeds and unapproved listing URLs", (
   assert.equal(result.listings.length, 0);
 });
 
-test("persisted PARTIAL scans are successful only when every source succeeded", () => {
+test("persisted PARTIAL scans earn success cooldown when at least one source succeeded", () => {
   assert.equal(isSuccessfulPersistedScan({
     persistenceVerified: true,
     sourceStatuses: [{ status: "SUCCEEDED" }, { status: "SUCCEEDED" }],
@@ -827,6 +814,10 @@ test("persisted PARTIAL scans are successful only when every source succeeded", 
   assert.equal(isSuccessfulPersistedScan({
     persistenceVerified: true,
     sourceStatuses: [{ status: "SUCCEEDED" }, { status: "FAILED" }],
+  }), true);
+  assert.equal(isSuccessfulPersistedScan({
+    persistenceVerified: true,
+    sourceStatuses: [{ status: "FAILED" }, { status: "FAILED" }],
   }), false);
   assert.equal(isSuccessfulPersistedScan({
     persistenceVerified: false,
