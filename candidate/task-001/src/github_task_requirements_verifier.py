@@ -56,6 +56,11 @@ def _requirements_excerpt(value: Any) -> str | None:
     return None
 
 
+def has_task_requirements(value: Any) -> bool:
+    """Return whether bounded issue text contains structured requirements evidence."""
+    return _requirements_excerpt(value) is not None
+
+
 def _bounded_json(value: Any) -> bool:
     try:
         return len(json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode("utf-8")) <= MAX_RESPONSE_BYTES
@@ -97,7 +102,7 @@ def verify_github_task_requirements(
         return {"status": "HOLD", "reason": "repository_response_invalid", "evidence_item": None}
     if str(repo_doc.get("full_name", "")).casefold() != repository.casefold():
         return {"status": "HOLD", "reason": "repository_identity_mismatch", "evidence_item": None}
-    if repo_doc.get("private") is not False or repo_doc.get("archived") is True or repo_doc.get("disabled") is True:
+    if repo_doc.get("private") is not False or repo_doc.get("archived") is not False or repo_doc.get("disabled") is not False:
         return {"status": "HOLD", "reason": "repository_not_public_and_active", "evidence_item": None}
 
     issue_url = f"{base}/issues/{issue_number}"
@@ -109,7 +114,7 @@ def verify_github_task_requirements(
             or issue.get("html_url") != expected_html
             or canonical_url != expected_html):
         return {"status": "HOLD", "reason": "canonical_issue_mismatch_or_not_issue", "evidence_item": None}
-    if issue.get("state") != "open" or issue.get("assignees") or issue.get("locked") is True:
+    if issue.get("state") != "open" or not isinstance(issue.get("assignees"), list) or issue.get("assignees") or issue.get("locked") is not False:
         return {"status": "HOLD", "reason": "issue_not_open_unassigned", "evidence_item": None}
 
     body = issue.get("body") if isinstance(issue.get("body"), str) else ""
