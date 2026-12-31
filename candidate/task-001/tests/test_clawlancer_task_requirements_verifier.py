@@ -56,6 +56,15 @@ class ClawlancerTaskRequirementsVerifierTests(unittest.TestCase):
         self.assertFalse(verdict["facts"]["payout_route_verified"])
         self.assertEqual(verdict["status"], "HOLD")
 
+    def test_bounty_listing_feed_url_is_allowed_when_identity_matches(self):
+        result = verify_clawlancer_task_requirements(
+            {"listing": listing()}, listing_id=LISTING_ID,
+            canonical_url=CANONICAL,
+            api_url="https://clawlancer.ai/api/listings?listing_type=BOUNTY",
+            verification_run_id="run-feed-001", signing_key=KEY, now=NOW,
+        )
+        self.assertEqual(result["status"], "VERIFIED")
+
     def test_missing_or_weak_sections_fail_closed(self):
         weak = listing(description="A task with a short description and no measurable criteria.")
         one_each = listing(description=(
