@@ -156,6 +156,12 @@ class PayoutRoutingTests(unittest.TestCase):
         self.assertIsNone(result.method)
         self.assertIn("net_reward_below_provider_minimum", result.reason_codes)
 
+    def test_account_alias_is_bound_to_the_signed_subject(self):
+        item = snapshot()
+        item["account_alias"] = "paypal-secondary"
+        with self.assertRaisesRegex(ValueError, "provider_evidence_subject_mismatch"):
+            PayoutMethod.from_signed_evidence(item, attestation_key=KEY, now=NOW)
+
     def test_tampered_signed_payload_is_rejected(self):
         item = snapshot()
         item["fee_amount"] = "0"
