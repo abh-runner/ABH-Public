@@ -38,10 +38,13 @@ def build_signed_clawlancer_bundle(listing_payload: Any, *, http_status: int, ap
  issues=list(result.get("issues",[]))
  source_hash=hashlib.sha256(canonical_url.encode("utf-8")).hexdigest()[:12]
  run_hash=hashlib.sha256((run_id or str(uuid.uuid4())).encode("utf-8")).hexdigest()[:16]
- requirements=verify_clawlancer_task_requirements(
-  listing_payload,listing_id=listing_id,canonical_url=canonical_url,api_url=api_url,
-  verification_run_id=f"clawlancer-req-{source_hash}-{run_hash}",
-  signing_key=signing_key,now=observed)
+ try:
+  requirements=verify_clawlancer_task_requirements(
+   listing_payload,listing_id=listing_id,canonical_url=canonical_url,api_url=api_url,
+   verification_run_id=f"clawlancer-req-{source_hash}-{run_hash}",
+   signing_key=signing_key,now=observed)
+ except ValueError:
+  requirements={"status":"HOLD","reason":"clawlancer_task_requirements_source_invalid","evidence_item":None}
  if isinstance(requirements.get("evidence_item"),dict):
   items.append(requirements["evidence_item"])
  else:
