@@ -116,11 +116,26 @@ function rpcUrls(configuredUrl, defaults) {
   return [...new Set([...(configured ? [configured] : []), ...defaults])];
 }
 
+function rpcProviderHost(url) {
+  try { return new URL(url).hostname; } catch { return "invalid_endpoint"; }
+}
+
+function attachRpcAttempts(error, attempts) {
+  if (error && typeof error === "object") {
+    error.rpc_attempts = attempts;
+    return error;
+  }
+  const wrapped = codedError("RPC_ENDPOINTS_UNAVAILABLE");
+  wrapped.rpc_attempts = attempts;
+  return wrapped;
+}
+
 async function jsonRpcWithFallback(state, method, params, fetchImpl) {
   const endpoints = state.current
     ? [state.current, ...state.urls.filter(url => url !== state.current)]
     : state.urls;
   let lastError;
+  const attempts = [];
   for (const url of endpoints) {
     try {
       const result = await jsonRpc(url, method, params, fetchImpl);
@@ -128,10 +143,14 @@ async function jsonRpcWithFallback(state, method, params, fetchImpl) {
       return result;
     } catch (error) {
       lastError = error;
-      if (!isRetryableRpcError(error)) throw error;
+      attempts.push({
+        provider_host: rpcProviderHost(url),
+        error_kind: error?.code ?? error?.name ?? "ERROR",
+      });
+      if (!isRetryableRpcError(error)) throw attachRpcAttempts(error, attempts);
     }
   }
-  throw lastError ?? codedError("RPC_ENDPOINTS_UNAVAILABLE");
+  throw attachRpcAttempts(lastError ?? codedError("RPC_ENDPOINTS_UNAVAILABLE"), attempts);
 }
 
 async function probeRenderWalletStatus(env, fetchImpl) {
@@ -404,7 +423,13 @@ export async function runWalletDepositMonitor(env, {
       recorded += outcome.recorded ?? 0;
       outcomes.push({ network: wallet.network, status: "SUCCEEDED", ...outcome });
     } catch (error) {
-      outcomes.push({ network: wallet.network, status: "FAILED", error_kind: error?.code ?? error?.name ?? "ERROR" });
+      const failure = {
+        network: wallet.network,
+        status: "FAILED",
+        error_kind: error?.code ?? error?.name ?? "ERROR",
+      };
+      if (Array.isArray(error?.rpc_attempts)) failure.rpc_attempts = error.rpc_attempts;
+      outcomes.push(failure);
     }
   }
   const renderStatus = await renderStatusPromise;
