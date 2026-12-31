@@ -9,7 +9,7 @@
     "test:queue-do": "vitest run --config vitest.config.mjs"
   },
   "devDependencies": {
-    "@cloudflare/vitest-plugin": "^1.9.1",
-    "vitest": "^4.1.0"
+    "@cloudflare/vitest-plugin": "1.9.1",
+    "vitest": "4.1.0"
   }
 }
