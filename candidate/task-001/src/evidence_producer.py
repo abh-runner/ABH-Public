@@ -11,7 +11,9 @@ from evidence_attestation import sign_evidence_item
 from intake_evidence_verifier import validate_evidence_bundle
 from github_task_requirements_verifier import has_task_requirements, verify_github_task_requirements
 from taskmarket_payout_terms_verifier import verify_taskmarket_reward_accumulation
+from clawlancer_payout_route_verifier import verify_clawlancer_payout_route
 PRODUCER_VERSION="0.1.0"
+CLAWLANCER_TERMS_PRODUCER_VERSION="0.2.0"
 CLAWLANCER_ORIGIN="https://clawlancer.ai"
 MAX_BATCH=25
 GITHUB_ISSUES_PRODUCER_VERSION="0.1.0"
@@ -129,7 +131,7 @@ async def persist_evidence_bundle(database:Any,*,intake_id:str,source:str,source
  "item_count":len(bundle.get("items",[]))}
 
 async def run_evidence_batch(database:Any,*,fetcher:Any,signing_key:str|bytes,
- taskmarket_fetcher:Any|None=None,taskmarket_terms_fetcher:Any|None=None,
+ clawlancer_terms_fetcher:Any|None=None,taskmarket_fetcher:Any|None=None,taskmarket_terms_fetcher:Any|None=None,
  github_fetcher:Any|None=None,now:datetime|None=None,limit:int=5,run_id:str|None=None)->dict[str,Any]:
  if isinstance(limit,bool) or not isinstance(limit,int) or not 1<=limit<=MAX_BATCH: raise ValueError("evidence_batch_limit_invalid")
  if not signing_key or len(signing_key)<32: raise ValueError("evidence_signing_key_missing_or_weak")
@@ -137,6 +139,7 @@ async def run_evidence_batch(database:Any,*,fetcher:Any,signing_key:str|bytes,
  if observed.tzinfo is None or observed.utcoffset() is None: raise ValueError("now_must_be_timezone_aware")
  if run_id is not None and (not isinstance(run_id,str) or not run_id.strip()): raise ValueError("evidence_batch_run_id_invalid")
  batch_run_id=run_id or ("abh-evidence-batch-"+uuid.uuid4().hex)
+ clawlancer_producer_version=(CLAWLANCER_TERMS_PRODUCER_VERSION if clawlancer_terms_fetcher is not None else PRODUCER_VERSION)
  taskmarket_producer_version=(TASKMARKET_TERMS_PRODUCER_VERSION if taskmarket_terms_fetcher is not None else TASKMARKET_PRODUCER_VERSION)
  cutoff=(observed.astimezone(timezone.utc)-timedelta(hours=12)).isoformat()
  source_filter="'clawlancer','taskmarket','github_issues'" if github_fetcher is not None else "'clawlancer','taskmarket'"
@@ -144,7 +147,7 @@ async def run_evidence_batch(database:Any,*,fetcher:Any,signing_key:str|bytes,
  FROM abh_unified_intake i WHERE i.source IN ({source_filter}) AND i.queue_status IN ('QUEUED','HOLD')
  AND NOT EXISTS(SELECT 1 FROM abh_evidence_bundles b WHERE b.intake_id=i.intake_id AND b.produced_at>=?
  AND b.producer_version=CASE WHEN i.source='taskmarket' THEN ? WHEN i.source='github_issues' THEN ? ELSE ? END)
- ORDER BY i.priority_score DESC,i.last_seen_at DESC LIMIT ?""").bind(cutoff,taskmarket_producer_version,GITHUB_ISSUES_PRODUCER_VERSION,PRODUCER_VERSION,limit).all()
+ ORDER BY i.priority_score DESC,i.last_seen_at DESC LIMIT ?""").bind(cutoff,taskmarket_producer_version,GITHUB_ISSUES_PRODUCER_VERSION,clawlancer_producer_version,limit).all()
  rows=getattr(q,"results",None)
  if not isinstance(rows,list): raise RuntimeError("evidence_batch_query_invalid")
  produced=[]; failed=0
@@ -179,6 +182,21 @@ async def run_evidence_batch(database:Any,*,fetcher:Any,signing_key:str|bytes,
    if source=="clawlancer":
     bundle=build_signed_clawlancer_bundle(payload,http_status=int(response.status),api_url=api_url,
     listing_id=lid,canonical_url=url,signing_key=signing_key,observed_at=observed,run_id=f"{batch_run_id}:{source}:{lid}")
+   if clawlancer_terms_fetcher is not None:
+    source_hash=hashlib.sha256(lid.encode("utf-8")).hexdigest()[:12]
+    run_hash=hashlib.sha256(batch_run_id.encode("utf-8")).hexdigest()[:16]
+    route=await verify_clawlancer_payout_route(
+     clawlancer_terms_fetcher,canonical_url=url,
+     verification_run_id=f"clawlancer-payout-{source_hash}-{run_hash}",
+     signing_key=signing_key,now=observed)
+    if isinstance(route.get("evidence_item"),dict):
+     bundle["items"].append(route["evidence_item"])
+    else:
+     bundle.setdefault("issues",[]).append("clawlancer_payout_route_unverified")
+    bundle["producer_version"]=clawlancer_producer_version
+    checked=validate_evidence_bundle(bundle,expected_subject=url,now=observed,attestation_key=signing_key)
+    bundle["validation"]={"status":checked["status"],"verified_gates":checked["verified_gates"],
+     "issues":checked["issues"]}
    elif source=="taskmarket":
     bundle=build_signed_taskmarket_bundle(payload,http_status=int(response.status),api_url=api_url,
     task_id=lid,canonical_url=url,signing_key=signing_key,observed_at=observed,run_id=f"{batch_run_id}:{source}:{lid}")
@@ -201,7 +219,7 @@ async def run_evidence_batch(database:Any,*,fetcher:Any,signing_key:str|bytes,
    # Persist a sanitized HOLD attempt so a transient bad row cannot monopolize
    # every bounded batch. Never store exception messages, URLs, or credentials.
    failed+=1
-   bundle={"items":[],"reward":None,"producer_version":taskmarket_producer_version if source=="taskmarket" else GITHUB_ISSUES_PRODUCER_VERSION if source=="github_issues" else PRODUCER_VERSION,
+   bundle={"items":[],"reward":None,"producer_version":clawlancer_producer_version if source=="clawlancer" else taskmarket_producer_version if source=="taskmarket" else GITHUB_ISSUES_PRODUCER_VERSION if source=="github_issues" else PRODUCER_VERSION,
     "produced_at":observed.astimezone(timezone.utc).isoformat(),
     "issues":[f"producer_attempt_failed:{type(exc).__name__}"],"producer_run_id":batch_run_id,
     "validation":{"status":"HOLD","verified_gates":[],"issues":["producer_attempt_failed"]}}
