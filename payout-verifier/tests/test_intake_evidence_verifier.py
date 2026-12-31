@@ -69,6 +69,63 @@ class IntakeEvidenceVerifierTests(unittest.TestCase):
         self.assertEqual(result["status"], "HOLD")
         self.assertEqual(result["validated_item_count"], 0)
 
+    def test_signed_task_reward_snapshot_sets_its_gate(self):
+        key = "task-reward-evidence-signing-key-material-32-bytes"
+        observed = datetime.now(timezone.utc)
+        task_id = "0x" + "a" * 64
+        subject = f"https://taskmarket.dev/tasks/{task_id}"
+        explorer = "https://basescan.org/tx/0x" + "b" * 64
+        item = sign_evidence_item({
+            "type": "taskmarket_task_reward_snapshot",
+            "verifier": "taskmarket_task_reward_verifier",
+            "verification_run_id": "task-reward-run-001",
+            "url": subject,
+            "observed_at": observed.isoformat(),
+            "verified": True,
+            "subject": subject,
+            "platform_id": "taskmarket",
+            "task_id": task_id,
+            "task_state": "open",
+            "claim_state": "open_for_submission",
+            "funding_state": "verified_escrowed",
+            "reward_amount_minor": 5_000_000,
+            "gross_reward_amount_minor": 5_000_000,
+            "platform_fee_amount_minor": 0,
+            "currency": "USDC",
+            "minor_unit_scale": 6,
+            "asset_kind": "crypto",
+            "asset_id": "eip155:8453/erc20:0x1111111111111111111111111111111111111111",
+            "network": "BASE",
+            "source_urls": [subject, explorer],
+            "source_sha256": {subject: "a" * 64, explorer: "b" * 64},
+        }, key)
+        result = validate_evidence_bundle(
+            {"items": [item]}, expected_subject=subject,
+            now=observed, attestation_key=key,
+        )
+        self.assertTrue(result["facts"]["task_reward_verified"])
+        self.assertEqual(result["validated_item_count"], 1)
+
+    def test_task_reward_verifier_cannot_sign_for_an_untrusted_host(self):
+        key = "task-reward-evidence-signing-key-material-32-bytes"
+        observed = datetime.now(timezone.utc)
+        subject = "https://evil.example/task/1"
+        item = sign_evidence_item({
+            "type": "taskmarket_task_reward_snapshot",
+            "verifier": "taskmarket_task_reward_verifier",
+            "verification_run_id": "task-reward-run-002",
+            "url": subject,
+            "observed_at": observed.isoformat(),
+            "verified": True,
+            "subject": subject,
+        }, key)
+        result = validate_evidence_bundle(
+            {"items": [item]}, expected_subject=subject,
+            now=observed, attestation_key=key,
+        )
+        self.assertFalse(result["facts"]["task_reward_verified"])
+        self.assertEqual(result["validated_item_count"], 0)
+
     def test_missing_bundle_fails_closed(self):
         result = validate_evidence_bundle(None)
         self.assertEqual(result["status"], "HOLD")
