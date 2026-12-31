@@ -1,0 +1,87 @@
+import json
+import unittest
+from datetime import datetime, timezone
+from evidence_producer import run_evidence_batch
+
+KEY="s"*32
+NOW=datetime(2026, 12, 29, 12, 0, tzinfo=timezone.utc)
+
+class Statement:
+ def __init__(self,db,sql): self.db,self.sql,self.params=db,sql,()
+ def bind(self,*args): self.params=args; return self
+ async def all(self):
+  if "FROM abh_unified_intake" in self.sql: self.db.last_query=self.sql; return type("R",(),{"results":self.db.intake})()
+  raise AssertionError(self.sql)
+ async def run(self):
+  if "INSERT INTO abh_evidence_bundles" in self.sql:
+   p=self.params; self.db.saved[p[0]]={"bundle_id":p[0],"bundle_json":p[5],"intake_id":p[1]}
+  else: raise AssertionError(self.sql)
+ async def first(self): return self.db.saved.get(self.params[0])
+class DB:
+ def __init__(self,rows): self.intake=rows; self.saved={}; self.last_query=""
+ def prepare(self,sql): return Statement(self,sql)
+class Resp:
+ status=200
+ def __init__(self,obj): self.obj=obj
+ async def text(self): return json.dumps(self.obj)
+class Tests(unittest.IsolatedAsyncioTestCase):
+ async def test_batch_signs_and_persists_only_reward_terms(self):
+  row={"intake_id":"intake-1","source":"clawlancer","source_id":"listing-1",
+       "canonical_url":"https://clawlancer.ai/marketplace/listing-1"}
+  db=DB([row]); urls=[]
+  async def fetch(url):
+   urls.append(url)
+   return Resp({"listing":{"id":"listing-1","status":"active","is_active":True,"listing_type":"BOUNTY","price_usdc":2000000,"currency":"USDC","is_negotiable":False}})
+  result=await run_evidence_batch(db,fetcher=fetch,signing_key=KEY,now=NOW,limit=1)
+  self.assertEqual(result["produced"],1); self.assertEqual(result["failed"],0)
+  self.assertIn("ORDER BY i.priority_score DESC,i.last_seen_at DESC",db.last_query)
+  self.assertEqual(urls,["https://clawlancer.ai/api/listings/listing-1"])
+  saved=json.loads(next(iter(db.saved.values()))["bundle_json"])
+  self.assertEqual(saved["validation"]["status"],"HOLD")
+  self.assertEqual(saved["validation"]["verified_gates"],[])
+  self.assertEqual(saved["reward"]["amount_minor"],2000000)
+  self.assertEqual(len(saved["items"]),1)
+ async def test_bad_id_or_invalid_listing_does_not_make_proof(self):
+  db=DB([{"intake_id":"i","source":"clawlancer","source_id":"expected","canonical_url":"https://clawlancer.ai/marketplace/expected"}])
+  async def fetch(url): return Resp({"listing":{"id":"other","status":"active","is_active":True,"listing_type":"BOUNTY","price_usdc":1}})
+  result=await run_evidence_batch(db,fetcher=fetch,signing_key=KEY,now=NOW,limit=1)
+  self.assertEqual(result["produced"],1)
+  saved=json.loads(next(iter(db.saved.values()))["bundle_json"])
+  self.assertEqual(saved["items"],[])
+  self.assertIsNone(saved["reward"])
+
+ async def test_taskmarket_batch_uses_taskmarket_fetcher_and_persists_reward(self):
+  task_id="0x"+"c"*64
+  api_url="https://api.taskmarket.dev/api/tasks/"+task_id
+  canonical_url="https://taskmarket.dev/tasks/"+task_id
+  row={"intake_id":"taskmarket:"+task_id,"source":"taskmarket",
+       "source_id":task_id,"canonical_url":canonical_url}
+  db=DB([row]); urls=[]
+  async def fetch(url):
+   urls.append(url)
+   return Resp({"task":{"id":task_id,"chainId":8453,"reward":"7000000",
+    "status":"open","phase":"active","mode":"bounty","taskVisibility":"public",
+    "hasAccessPassword":False,"stakeRequired":False,"submissionWindowOpen":True,
+    "expiryTime":"2026-12-30T12:00:00Z"}})
+  async def unexpected_clawlancer_fetcher(url):
+   raise AssertionError("Taskmarket rows must use the Taskmarket allowlisted fetcher")
+  result=await run_evidence_batch(db,fetcher=unexpected_clawlancer_fetcher,
+   taskmarket_fetcher=fetch,signing_key=KEY,now=NOW,limit=1,run_id="github_issues:test-run-1")
+  self.assertEqual(urls,[api_url])
+  self.assertEqual(result["produced"],1)
+  self.assertEqual(result["failed"],0)
+  saved=json.loads(next(iter(db.saved.values()))["bundle_json"])
+  self.assertEqual(saved["reward"]["amount_minor"],7000000)
+  self.assertEqual(saved["producer_version"],"0.4.0")
+  self.assertEqual(saved["producer_run_id"],"github_issues:test-run-1")
+  self.assertEqual(saved["items"][0]["verification_run_id"],"github_issues:test-run-1:taskmarket:"+task_id)
+  self.assertEqual(saved["items"][0]["subject"],canonical_url)
+  self.assertEqual(result["run_id"],"github_issues:test-run-1")
+  self.assertIn("b.producer_version=CASE WHEN i.source='taskmarket'",db.last_query)
+  self.assertEqual(len(saved["items"]),1)
+ async def test_key_and_limit_validated(self):
+  with self.assertRaises(ValueError):
+   await run_evidence_batch(DB([]),fetcher=lambda _:None,signing_key="short",now=NOW)
+  with self.assertRaises(ValueError):
+   await run_evidence_batch(DB([]),fetcher=lambda _:None,signing_key=KEY,now=NOW,limit=0)
+if __name__=="__main__": unittest.main()
