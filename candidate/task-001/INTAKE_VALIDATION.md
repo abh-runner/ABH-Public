@@ -1,0 +1,1 @@
+Include the full intake evidence validator regression suite alongside the source-specific GitHub task requirements verifier fixture. Synthetic data only.
