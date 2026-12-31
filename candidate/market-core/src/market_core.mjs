@@ -647,10 +647,13 @@ export function buildMarketReport({ sourceStatus, sourceErrors, listings, trunca
 }
 
 export function isSuccessfulPersistedScan({ persistenceVerified, sourceStatuses } = {}) {
+  // A partial multi-source scan earns the success cooldown only when its
+  // persistence is verified and at least one source completed successfully.
+  // Failed sources remain visible in source_status and are retried next cycle.
   return persistenceVerified === true
     && Array.isArray(sourceStatuses)
     && sourceStatuses.length > 0
-    && sourceStatuses.every(item => item && item.status === "SUCCEEDED");
+    && sourceStatuses.some(item => item && item.status === "SUCCEEDED");
 }
 
 export function shouldRunScan({
