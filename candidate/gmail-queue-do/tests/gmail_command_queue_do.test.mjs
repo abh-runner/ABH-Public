@@ -376,5 +376,4 @@ describe("GmailCommandQueueDurableObject in the Cloudflare Workers runtime", () 
     });
     expect(persistedReplay.body.claimed).toBe(false);
   });
-
 });
