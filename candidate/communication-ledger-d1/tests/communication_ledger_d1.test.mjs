@@ -86,7 +86,7 @@ describe("customer communication ledger — local D1 binding semantics", () => {
         recipient, day, globalLimit: 100, recipientLimit: 2,
       })),
     );
-    expect(attempts.filter((r) => r.meta.changes === 1)).toHaveLength(2);
+    expect(attempts.filter((r) => r.meta.changes > 0)).toHaveLength(2);
     expect(await count(
       "SELECT COUNT(*) AS total FROM abh_customer_communication_outbox WHERE utc_day=? AND recipient_key_hash=? AND state='RESERVED'",
       day, recipient,
@@ -125,8 +125,8 @@ describe("customer communication ledger — local D1 binding semantics", () => {
     const first = await reserve({ recipient, day, globalLimit: 2, recipientLimit: 2 });
     const second = await reserve({ recipient, day, globalLimit: 2, recipientLimit: 2 });
     const third = await reserve({ recipient, day, globalLimit: 2, recipientLimit: 2 });
-    expect(first.meta.changes).toBe(1);
-    expect(second.meta.changes).toBe(1);
+    expect(first.meta.changes).toBeGreaterThan(1);
+    expect(second.meta.changes).toBeGreaterThan(1);
     expect(third.meta.changes).toBe(0);
   });
 
@@ -135,7 +135,7 @@ describe("customer communication ledger — local D1 binding semantics", () => {
     const facts = { key, recipient: hashFor(55), message: hashFor(56), day: "2026-12-05" };
     const first = await reserve(facts);
     const second = await reserve(facts);
-    expect(first.meta.changes).toBe(1);
+    expect(first.meta.changes).toBeGreaterThan(1);
     expect(second.meta.changes).toBe(0);
     expect(await count(
       "SELECT COUNT(*) AS total FROM abh_customer_communication_outbox WHERE idempotency_key=?",
@@ -155,13 +155,13 @@ describe("customer communication ledger — local D1 binding semantics", () => {
       SET state='SENDING', last_transition_reason='provider_send_started', updated_at=?
       WHERE idempotency_key=? AND state='RESERVED'
     `).bind("2026-12-31T12:01:00.000Z", key).run();
-    expect(sending.meta.changes).toBe(1);
+    expect(sending.meta.changes).toBeGreaterThan(1);
     const sent = await env.DB.prepare(`
       UPDATE abh_customer_communication_outbox
       SET state='SENT', last_transition_reason='provider_delivered', updated_at=?
       WHERE idempotency_key=? AND state='SENDING'
     `).bind("2026-12-31T12:02:00.000Z", key).run();
-    expect(sent.meta.changes).toBe(1);
+    expect(sent.meta.changes).toBeGreaterThan(1);
     expect(await count(
       "SELECT COUNT(*) AS total FROM abh_customer_communication_events WHERE idempotency_key=?",
       key,
@@ -171,6 +171,37 @@ describe("customer communication ledger — local D1 binding semantics", () => {
       SET state='SENDING', last_transition_reason='invalid_transition', updated_at=?
       WHERE idempotency_key=? AND state='SENT'
     `).bind("2026-12-31T12:03:00.000Z", key).run()).rejects.toThrow();
+  });
+
+  it("RETURNING counts only recovered outbox rows when audit triggers also write", async () => {
+    const day = "2026-12-12";
+    const first = nextId("recover");
+    const second = nextId("recover");
+    await reserve({ key: first, day, recipient: hashFor(120) });
+    await reserve({ key: second, day, recipient: hashFor(121) });
+    await env.DB.prepare(`
+      UPDATE abh_customer_communication_outbox
+      SET state='SENDING', last_transition_reason='provider_send_started', updated_at=?
+      WHERE idempotency_key=? AND state='RESERVED'
+    `).bind("2026-12-31T12:01:00.000Z", first).run();
+
+    const recovered = await env.DB.prepare(`
+      UPDATE abh_customer_communication_outbox
+      SET state='UNCERTAIN', last_transition_reason='recovery_after_unresolved_send', updated_at=?
+      WHERE state='SENDING' AND updated_at <= ?
+      RETURNING idempotency_key
+    `).bind("2026-12-31T12:02:00.000Z", "2026-12-31T12:01:00.000Z").all();
+
+    expect(recovered.results.map((row) => row.idempotency_key)).toEqual([first]);
+    expect(recovered.meta.changes).toBeGreaterThan(1);
+    expect(await count(
+      "SELECT COUNT(*) AS total FROM abh_customer_communication_events WHERE idempotency_key=?",
+      first,
+    )).toBe(3);
+    expect(await count(
+      "SELECT COUNT(*) AS total FROM abh_customer_communication_outbox WHERE idempotency_key=? AND state='RESERVED'",
+      second,
+    )).toBe(1);
   });
 
   it("prevents identity rewrites, outbox deletion, and audit-event mutation", async () => {
@@ -192,13 +223,13 @@ describe("customer communication ledger — local D1 binding semantics", () => {
 
   it("rolls back the reservation if its audit trigger fails", async () => {
     const key = nextId("rollback");
-    await env.DB.exec(`
+    await env.DB.prepare(`
       CREATE TRIGGER test_fail_communication_event
       BEFORE INSERT ON abh_customer_communication_events
       BEGIN
         SELECT RAISE(ABORT, 'forced audit failure');
-      END;
-    `);
+      END
+    `).run();
     try {
       await expect(reserve({ key, day: "2026-12-08" })).rejects.toThrow();
       expect(await count(
@@ -206,7 +237,7 @@ describe("customer communication ledger — local D1 binding semantics", () => {
         key,
       )).toBe(0);
     } finally {
-      await env.DB.exec("DROP TRIGGER IF EXISTS test_fail_communication_event;");
+      await env.DB.prepare("DROP TRIGGER IF EXISTS test_fail_communication_event").run();
     }
   });
 
