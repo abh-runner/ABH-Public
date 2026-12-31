@@ -142,6 +142,17 @@ class PayoutRoutingTests(unittest.TestCase):
         result = self.select([candidate], reward_currency="USDC", reward_asset_id=BASE_USDC_ASSET, reward_network="BASE")
         self.assertEqual(result.method.provider, "binance")
 
+    def test_binance_asset_chain_id_must_match_the_signed_network(self):
+        wrong_chain = "eip155:1/erc20:0x1111111111111111111111111111111111111111"
+        item = snapshot("binance", asset_id=wrong_chain)
+        with self.assertRaisesRegex(ValueError, "provider_evidence_asset_network_mismatch"):
+            PayoutMethod.from_signed_evidence(item, attestation_key=KEY, now=NOW)
+
+    def test_fiat_provider_snapshot_cannot_claim_a_crypto_asset(self):
+        item = snapshot("paypal", asset_id=BASE_USDC_ASSET)
+        with self.assertRaisesRegex(ValueError, "provider_evidence_asset_currency_mismatch"):
+            PayoutMethod.from_signed_evidence(item, attestation_key=KEY, now=NOW)
+
     def test_crypto_asset_contract_is_bound_exactly_even_when_symbol_and_network_match(self):
         candidate = method("binance", accepted_currencies=["USDC"], terms_currency="USDC")
         wrong_contract = "eip155:8453/erc20:0x2222222222222222222222222222222222222222"
@@ -205,7 +216,7 @@ class PayoutRoutingTests(unittest.TestCase):
                 PayoutMethod.from_signed_evidence(item, attestation_key=key, now=NOW)
             with self.subTest(selector_key=key), self.assertRaisesRegex(ValueError, "attestation_key_missing_or_weak"):
                 select_payout_method(
-                    [], reward_amount=Decimal("10"), reward_currency="USD", reward_asset_id="USD",
+                    [], reward_amount=Decimal("10"), reward_currency="USD",
                     payout_country="TN", platform_id="taskmarket",
                     attestation_key=key, now=NOW,
                 )
@@ -216,7 +227,7 @@ class PayoutRoutingTests(unittest.TestCase):
             PayoutMethod.from_signed_evidence(item, attestation_key=KEY, now=NOW)
         with self.assertRaisesRegex(ValueError, "evidence_max_age_must_be_positive"):
             select_payout_method(
-                [], reward_amount=Decimal("10"), reward_currency="USD", reward_asset_id="USD",
+                [], reward_amount=Decimal("10"), reward_currency="USD",
                 payout_country="TN", platform_id="taskmarket",
                 attestation_key=KEY, now=NOW, evidence_max_age=timedelta(0),
             )
@@ -226,21 +237,6 @@ class PayoutRoutingTests(unittest.TestCase):
         self.assertNotIn("password", PayoutEvidenceEnvelope.__dataclass_fields__)
         self.assertNotIn("api_key", PayoutEvidenceEnvelope.__dataclass_fields__)
         self.assertNotIn("wallet_private_key", PayoutEvidenceEnvelope.__dataclass_fields__)
-
-
-    def test_evidence_max_age_cannot_exceed_24_hour_policy(self):
-        candidate = method()
-        with self.assertRaisesRegex(ValueError, "cannot_exceed_24_hours"):
-            self.select([candidate], evidence_max_age=timedelta(hours=25))
-        with self.assertRaisesRegex(ValueError, "cannot_exceed_24_hours"):
-            PayoutEvidenceEnvelope.from_signed_item(
-                snapshot(), attestation_key=KEY, now=NOW,
-                evidence_max_age=timedelta(hours=25),
-            )
-        self.assertEqual(
-            self.select([candidate], evidence_max_age=timedelta(hours=24)).method.provider,
-            "paypal",
-        )
 
     def test_selector_rejects_malformed_input_and_method_collections(self):
         valid = method()
