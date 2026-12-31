@@ -238,6 +238,26 @@ class PayoutRoutingTests(unittest.TestCase):
         self.assertNotIn("api_key", PayoutEvidenceEnvelope.__dataclass_fields__)
         self.assertNotIn("wallet_private_key", PayoutEvidenceEnvelope.__dataclass_fields__)
 
+
+    def test_source_digest_is_required_and_signature_bound(self):
+        item = snapshot()
+        item["source_sha256"] = "not-a-sha256"
+        with self.assertRaisesRegex(ValueError, "provider_evidence_source_digest_invalid"):
+            PayoutMethod.from_signed_evidence(item, attestation_key=KEY, now=NOW)
+        item = snapshot()
+        item["source_sha256"] = "b" * 64
+        with self.assertRaisesRegex(ValueError, "provider_evidence_signature_invalid"):
+            PayoutMethod.from_signed_evidence(item, attestation_key=KEY, now=NOW)
+
+    def test_evidence_max_age_is_capped_at_24_hours(self):
+        with self.assertRaisesRegex(ValueError, "cannot_exceed_24_hours"):
+            self.select([method()], evidence_max_age=timedelta(hours=25))
+        with self.assertRaisesRegex(ValueError, "cannot_exceed_24_hours"):
+            PayoutEvidenceEnvelope.from_signed_item(
+                snapshot(), attestation_key=KEY, now=NOW,
+                evidence_max_age=timedelta(hours=25),
+            )
+
     def test_selector_rejects_malformed_input_and_method_collections(self):
         valid = method()
         for overrides in (
