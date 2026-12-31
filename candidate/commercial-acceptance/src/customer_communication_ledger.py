@@ -155,7 +155,7 @@ class CustomerCommunicationLedger:
                 action, utc_day, reason, "reserved", stamp, stamp,
                 utc_day, global_limit, utc_day, recipient_hash, recipient_limit,
             ).run()
-            if _changes(result) == 1:
+            if _changes(result) > 0:
                 return {
                     "status": "RESERVED", "decision": "ALLOW", "reason": reason,
                     "state": "RESERVED", "send_authorized": False,
@@ -246,7 +246,7 @@ class CustomerCommunicationLedger:
                WHERE idempotency_key = ? AND state = ? AND updated_at <= ?"""
         ).bind(new_state, reason, now.astimezone(timezone.utc).isoformat(),
                idempotency_key, expected_state, now.astimezone(timezone.utc).isoformat()).run()
-        return _changes(result) == 1
+        return _changes(result) > 0
 
     async def recover_stale_sending(
         self, *, stale_before: datetime, now: datetime,
@@ -264,6 +264,9 @@ class CustomerCommunicationLedger:
                SET state = 'UNCERTAIN',
                    last_transition_reason = 'recovery_after_unresolved_send',
                    updated_at = ?
-               WHERE state = 'SENDING' AND updated_at <= ?"""
-        ).bind(stamp, cutoff).run()
-        return _changes(result)
+               WHERE state = 'SENDING' AND updated_at <= ?
+               RETURNING idempotency_key"""
+        ).bind(stamp, cutoff).all()
+        # D1 reports trigger side effects in meta.changes. RETURNING counts only
+        # the outbox rows actually transitioned, independent of audit-trigger writes.
+        return len(_field(result, "results", []) or [])
