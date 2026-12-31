@@ -3,8 +3,10 @@
 A PayoutMethod is only a typed wrapper around a signed snapshot. Callers cannot
 supply trusted booleans, fee/minimum values, or platform support independently.
 The trusted snapshot verifier must fetch and bind provider, platform, and
-recipient evidence before signing. This module only verifies that envelope and
-selects a route; it never initiates a transfer or changes an account.
+recipient evidence before signing. Payoneer/PayPal snapshots are fiat-code only;
+Binance snapshots currently accept EVM CAIP-19 assets with an exact chain match.
+This module only verifies that envelope and selects a route; it never initiates
+a transfer or changes an account.
 """
 from __future__ import annotations
 
@@ -23,13 +25,15 @@ PROVIDERS: tuple[Provider, ...] = ("binance", "payoneer", "paypal")
 SIGNATURE_FIELD = "attestation_hmac_sha256"
 SNAPSHOT_TYPE = "payout_method_snapshot"
 SNAPSHOT_VERIFIER = "payout_method_snapshot_verifier"
-DEFAULT_EVIDENCE_MAX_AGE = timedelta(hours=24)
+MAX_EVIDENCE_AGE = timedelta(hours=24)
+DEFAULT_EVIDENCE_MAX_AGE = MAX_EVIDENCE_AGE
 MAX_FUTURE_SKEW = timedelta(seconds=60)
 _CURRENCY_RE = re.compile(r"^[A-Z0-9]{1,12}$")
 _ASSET_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/@#-]{0,255}$")
 _CAIP19_EVM_RE = re.compile(r"^eip155:([1-9][0-9]*)/erc20:(0x[a-fA-F0-9]{40})$")
-_EVM_NETWORK_CHAIN_IDS = {"ETHEREUM": "1", "OPTIMISM": "10", "BSC": "56", "POLYGON": "137", "ARBITRUM": "42161", "BASE": "8453"}
+_EVM_NETWORK_CHAIN_IDS = {"ETHEREUM": "1", "OPTIMISM": "10", "BSC": "56", "POLYGON": "137", "ARBITRUM": "42161", "BASE": "8453", "TEMPO": "4217"}
 _COUNTRY_RE = re.compile(r"^[A-Z]{2}$")
+_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 _NETWORK_RE = re.compile(r"^[A-Z0-9][A-Z0-9:_-]{0,63}$")
 _ALIAS_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:_-]{0,99}$")
 _PLATFORM_RE = re.compile(r"^[a-z][a-z0-9_-]{0,39}$")
@@ -43,9 +47,9 @@ _SNAPSHOT_FIELDS = {
     "type", "verifier", "verification_run_id", "url", "observed_at",
     "verified", "subject", "platform_id", "provider", "account_alias",
     "platform_supported", "enabled", "payout_country", "country_supported",
-    "account_ready", "account_owner_verified", "accepted_currencies", "terms_currency", "asset_id",
+    "account_ready", "account_owner_verified", "accepted_currencies", "terms_currency", "asset_kind", "asset_id",
     "minimum_payout", "fee_amount", "accepted_networks",
-    "provider_source_urls", "platform_source_urls", SIGNATURE_FIELD,
+    "provider_source_urls", "platform_source_urls", "source_sha256", SIGNATURE_FIELD,
 }
 
 
@@ -173,17 +177,28 @@ def _snapshot_rejection_reason(
             or len(networks) != len(set(networks))):
         return "provider_evidence_networks_invalid"
 
+    asset_kind = item.get("asset_kind")
+    if not isinstance(asset_kind, str) or asset_kind not in {"fiat", "crypto"}:
+        return "provider_evidence_asset_kind_invalid"
     asset_id = item.get("asset_id")
     if not isinstance(asset_id, str) or not _ASSET_ID_RE.fullmatch(asset_id):
         return "provider_evidence_asset_id_invalid"
     if provider == "binance":
+        if asset_kind != "crypto":
+            return "provider_evidence_asset_kind_mismatch"
         asset_match = _CAIP19_EVM_RE.fullmatch(asset_id)
         if asset_match is None:
             return "provider_evidence_crypto_asset_id_invalid"
         if len(networks) != 1 or _EVM_NETWORK_CHAIN_IDS.get(networks[0]) != asset_match.group(1):
             return "provider_evidence_asset_network_mismatch"
+    elif asset_kind != "fiat":
+        return "provider_evidence_asset_kind_mismatch"
     elif asset_id != terms_currency or networks:
         return "provider_evidence_asset_currency_mismatch"
+
+    source_sha256 = item.get("source_sha256")
+    if not isinstance(source_sha256, str) or not _SHA256_RE.fullmatch(source_sha256):
+        return "provider_evidence_source_digest_invalid"
 
     provider_urls = item.get("provider_source_urls")
     platform_urls = item.get("platform_source_urls")
@@ -229,9 +244,156 @@ class PayoutEvidenceEnvelope:
         current = current.astimezone(timezone.utc)
         if not isinstance(evidence_max_age, timedelta) or evidence_max_age <= timedelta(0):
             raise ValueError("evidence_max_age_must_be_positive")
+        if evidence_max_age > MAX_EVIDENCE_AGE:
+            raise ValueError("evidence_max_age_cannot_exceed_24_hours")
         reason = _snapshot_rejection_reason(
             item, attestation_key, now=current, evidence_max_age=evidence_max_age,
         )
+        if reason:
+            raise ValueError(reason)
+        return cls(json.dumps(item, sort_keys=True, separators=(",", ":"), ensure_ascii=False))
+
+    def to_signed_item(self) -> dict[str, Any]:
+        try:
+            item = json.loads(self.signed_item_json)
+        except (TypeError, ValueError, json.JSONDecodeError):
+            return {}
+        return item if isinstance(item, dict) else {}
+
+
+_TASK_REWARD_PLATFORM_RULES = {
+    "taskmarket": ("taskmarket_task_reward_snapshot", "taskmarket_task_reward_verifier", ("taskmarket.dev", "api.taskmarket.dev", "basescan.org", "explore.tempo.xyz")),
+    "clawlancer": ("clawlancer_task_reward_snapshot", "clawlancer_task_reward_verifier", ("clawlancer.ai", "basescan.org")),
+    "bounty": ("bounty_task_reward_snapshot", "bounty_task_reward_verifier", ("trybounty.ai", "docs.trybounty.ai", "github.com", "api.github.com")),
+    "algora": ("algora_task_reward_snapshot", "algora_task_reward_verifier", ("algora.io", "github.com", "api.github.com", "raw.githubusercontent.com")),
+}
+_TASK_REWARD_FIELDS = {
+    "type", "verifier", "verification_run_id", "url", "observed_at",
+    "verified", "subject", "platform_id", "task_id", "task_state",
+    "claim_state", "funding_state", "reward_amount_minor",
+    "gross_reward_amount_minor", "platform_fee_amount_minor",
+    "currency", "minor_unit_scale", "asset_kind", "asset_id", "network",
+    "source_urls", "source_sha256", SIGNATURE_FIELD,
+}
+_TASK_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/#-]{0,255}$")
+
+
+def _host_matches_platform(host: str, platform_id: str) -> bool:
+    rules = _TASK_REWARD_PLATFORM_RULES.get(platform_id)
+    return bool(rules) and any(host == domain or host.endswith("." + domain) for domain in rules[2])
+
+
+def _task_reward_rejection_reason(
+    item: Any, key: str | bytes | None, *, now: datetime,
+    evidence_max_age: timedelta,
+) -> str | None:
+    if not isinstance(item, dict) or set(item) != _TASK_REWARD_FIELDS:
+        return "task_reward_evidence_schema_invalid"
+    platform_id = item.get("platform_id")
+    rules = _TASK_REWARD_PLATFORM_RULES.get(platform_id) if isinstance(platform_id, str) else None
+    if rules is None:
+        return "task_reward_platform_invalid"
+    expected_type, expected_verifier, _ = rules
+    if item.get("type") != expected_type or item.get("verifier") != expected_verifier:
+        return "task_reward_evidence_identity_invalid"
+    if item.get("verified") is not True:
+        return "task_reward_evidence_not_verified"
+    run_id = item.get("verification_run_id")
+    if not isinstance(run_id, str) or not _RUN_ID_RE.fullmatch(run_id):
+        return "task_reward_verification_run_id_invalid"
+    task_id = item.get("task_id")
+    if not isinstance(task_id, str) or not _TASK_ID_RE.fullmatch(task_id):
+        return "task_reward_task_id_invalid"
+    if platform_id == "taskmarket" and not re.fullmatch(r"0x[0-9a-fA-F]{64}", task_id):
+        return "task_reward_task_id_invalid"
+    url = item.get("url")
+    valid_primary, primary_host = _valid_https_url(url)
+    if not valid_primary or primary_host is None or not _host_matches_platform(primary_host, platform_id):
+        return "task_reward_primary_source_rejected"
+    if item.get("subject") != url:
+        return "task_reward_subject_mismatch"
+    if not isinstance(item.get("task_state"), str) or item.get("task_state") not in {"open", "closed"}:
+        return "task_reward_task_state_invalid"
+    if not isinstance(item.get("claim_state"), str) or item.get("claim_state") not in {"open_for_submission", "unclaimed", "claimed", "closed"}:
+        return "task_reward_claim_state_invalid"
+    if not isinstance(item.get("funding_state"), str) or item.get("funding_state") not in {"verified_escrowed", "direct_sponsor_promise", "unfunded", "unknown"}:
+        return "task_reward_funding_state_invalid"
+    for field in ("reward_amount_minor", "gross_reward_amount_minor", "platform_fee_amount_minor"):
+        value = item.get(field)
+        if isinstance(value, bool) or not isinstance(value, int) or value < 0 or value > 10**15:
+            return "task_reward_amount_invalid"
+    reward = item["reward_amount_minor"]
+    gross = item["gross_reward_amount_minor"]
+    fee = item["platform_fee_amount_minor"]
+    if reward <= 0 or gross != reward + fee:
+        return "task_reward_amount_arithmetic_invalid"
+    scale = item.get("minor_unit_scale")
+    if isinstance(scale, bool) or not isinstance(scale, int) or not 0 <= scale <= 18:
+        return "task_reward_minor_unit_scale_invalid"
+    currency = item.get("currency")
+    if not isinstance(currency, str) or not _CURRENCY_RE.fullmatch(currency):
+        return "task_reward_currency_invalid"
+    asset_kind = item.get("asset_kind")
+    if not isinstance(asset_kind, str) or asset_kind not in {"fiat", "crypto"}:
+        return "task_reward_asset_kind_invalid"
+    asset_id = item.get("asset_id")
+    if not isinstance(asset_id, str) or not _ASSET_ID_RE.fullmatch(asset_id):
+        return "task_reward_asset_id_invalid"
+    network = item.get("network")
+    if asset_kind == "fiat":
+        if asset_id != currency or network is not None:
+            return "task_reward_fiat_asset_mismatch"
+    else:
+        asset_match = _CAIP19_EVM_RE.fullmatch(asset_id)
+        if asset_match is None or not isinstance(network, str) or not _NETWORK_RE.fullmatch(network):
+            return "task_reward_crypto_asset_invalid"
+        if _EVM_NETWORK_CHAIN_IDS.get(network) != asset_match.group(1):
+            return "task_reward_asset_network_mismatch"
+    source_urls = item.get("source_urls")
+    if (not isinstance(source_urls, list) or len(source_urls) < 2 or len(source_urls) > 8
+            or any(not isinstance(source_url, str) for source_url in source_urls)
+            or len(source_urls) != len(set(source_urls)) or url not in source_urls):
+        return "task_reward_sources_invalid"
+    for source_url in source_urls:
+        valid, host = _valid_https_url(source_url)
+        if not valid or host is None or not _host_matches_platform(host, platform_id):
+            return "task_reward_source_host_rejected"
+    digests = item.get("source_sha256")
+    if not isinstance(digests, dict) or set(digests) != set(source_urls):
+        return "task_reward_source_digest_set_invalid"
+    if any(not isinstance(digest, str) or not _SHA256_RE.fullmatch(digest) for digest in digests.values()):
+        return "task_reward_source_digest_invalid"
+    observed = _parse_time(item.get("observed_at"))
+    if observed is None:
+        return "task_reward_timestamp_invalid"
+    if observed > now + MAX_FUTURE_SKEW or now - observed > evidence_max_age:
+        return "task_reward_evidence_stale_or_future_dated"
+    if not _verify_signature(item, key):
+        return "task_reward_evidence_signature_invalid"
+    return None
+
+
+@dataclass(frozen=True, slots=True)
+class TaskRewardEvidenceEnvelope:
+    """Immutable task/reward facts attested by a trusted platform-specific verifier."""
+
+    signed_item_json: str
+
+    @classmethod
+    def from_signed_item(
+        cls, item: dict[str, Any], *, attestation_key: str | bytes | None,
+        now: datetime | None = None,
+        evidence_max_age: timedelta = DEFAULT_EVIDENCE_MAX_AGE,
+    ) -> "TaskRewardEvidenceEnvelope":
+        current = now or datetime.now(timezone.utc)
+        if not isinstance(current, datetime) or current.tzinfo is None or current.utcoffset() is None:
+            raise ValueError("now_must_be_timezone_aware")
+        current = current.astimezone(timezone.utc)
+        if not isinstance(evidence_max_age, timedelta) or evidence_max_age <= timedelta(0):
+            raise ValueError("evidence_max_age_must_be_positive")
+        if evidence_max_age > MAX_EVIDENCE_AGE:
+            raise ValueError("evidence_max_age_cannot_exceed_24_hours")
+        reason = _task_reward_rejection_reason(item, attestation_key, now=current, evidence_max_age=evidence_max_age)
         if reason:
             raise ValueError(reason)
         return cls(json.dumps(item, sort_keys=True, separators=(",", ":"), ensure_ascii=False))
@@ -286,29 +448,21 @@ class PayoutSelection:
 def select_payout_method(
     methods: tuple[PayoutMethod, ...] | list[PayoutMethod],
     *,
-    reward_amount: Decimal,
-    reward_currency: str,
-    reward_asset_id: str,
+    task_reward_evidence: TaskRewardEvidenceEnvelope,
     payout_country: str,
-    platform_id: str,
     attestation_key: str | bytes | None,
-    reward_network: str | None = None,
     now: datetime | None = None,
     evidence_max_age: timedelta = DEFAULT_EVIDENCE_MAX_AGE,
 ) -> PayoutSelection:
-    """Choose the lowest-fee route only from fresh, signed, dimension-bound evidence."""
-    if not isinstance(reward_amount, Decimal) or not reward_amount.is_finite() or reward_amount <= 0:
-        raise ValueError("reward_amount_must_be_positive_finite_decimal")
-    if not isinstance(reward_currency, str) or not _CURRENCY_RE.fullmatch(reward_currency):
-        raise ValueError("reward_currency_invalid")
-    if not isinstance(reward_asset_id, str) or not _ASSET_ID_RE.fullmatch(reward_asset_id):
-        raise ValueError("reward_asset_id_invalid")
+    """Choose a route only from matching, fresh task and recipient evidence."""
+    if not isinstance(task_reward_evidence, TaskRewardEvidenceEnvelope):
+        raise ValueError("task_reward_evidence_required")
     if not isinstance(payout_country, str) or not _COUNTRY_RE.fullmatch(payout_country):
         raise ValueError("payout_country_invalid")
-    if not isinstance(platform_id, str) or not _PLATFORM_RE.fullmatch(platform_id):
-        raise ValueError("platform_id_invalid")
     if not isinstance(evidence_max_age, timedelta) or evidence_max_age <= timedelta(0):
         raise ValueError("evidence_max_age_must_be_positive")
+    if evidence_max_age > MAX_EVIDENCE_AGE:
+        raise ValueError("evidence_max_age_cannot_exceed_24_hours")
     secret = attestation_key.encode("utf-8") if isinstance(attestation_key, str) else attestation_key
     if not isinstance(secret, bytes) or len(secret) < 32:
         raise ValueError("attestation_key_missing_or_weak")
@@ -316,12 +470,39 @@ def select_payout_method(
     if not isinstance(current, datetime) or current.tzinfo is None or current.utcoffset() is None:
         raise ValueError("now_must_be_timezone_aware")
     current = current.astimezone(timezone.utc)
-    if reward_network is not None and (
-        not isinstance(reward_network, str) or not _NETWORK_RE.fullmatch(reward_network)
-    ):
-        raise ValueError("reward_network_invalid")
     if not isinstance(methods, (tuple, list)) or any(not isinstance(method, PayoutMethod) for method in methods):
         raise ValueError("methods_must_contain_only_payout_methods")
+
+    task_item = task_reward_evidence.to_signed_item()
+    task_reason = _task_reward_rejection_reason(
+        task_item, secret, now=current, evidence_max_age=evidence_max_age,
+    )
+    if task_reason:
+        return PayoutSelection(None, (task_reason,), tuple(
+            (method.account_alias, "task_reward_evidence_invalid") for method in methods
+        ))
+    if task_item["task_state"] != "open":
+        reason = "task_not_open"
+    elif task_item["claim_state"] not in {"open_for_submission", "unclaimed"}:
+        reason = "task_not_available_or_already_claimed"
+    elif task_item["funding_state"] != "verified_escrowed":
+        reason = "task_funding_not_verified_escrowed"
+    else:
+        reason = None
+    if reason:
+        return PayoutSelection(None, (reason,), tuple(
+            (method.account_alias, reason) for method in methods
+        ))
+
+    reward_amount = (
+        Decimal(task_item["reward_amount_minor"])
+        / (Decimal(10) ** task_item["minor_unit_scale"])
+    )
+    reward_currency = task_item["currency"]
+    reward_asset_id = task_item["asset_id"]
+    reward_network = task_item["network"]
+    platform_id = task_item["platform_id"]
+    asset_kind = task_item["asset_kind"]
 
     eligible: list[tuple[PayoutMethod, Decimal]] = []
     rejected: list[tuple[str, str]] = []
@@ -350,10 +531,20 @@ def select_payout_method(
             reason = "receiving_account_owner_not_verified"
         elif reward_currency not in item["accepted_currencies"]:
             reason = "reward_currency_not_accepted"
-        elif reward_asset_id != item["asset_id"]:
-            reason = "reward_asset_not_exactly_verified"
-        elif reward_currency != item["terms_currency"]:
+        elif item["terms_currency"] != reward_currency:
             reason = "payout_terms_currency_mismatch"
+        elif item["asset_kind"] != asset_kind:
+            reason = "payout_asset_kind_mismatch"
+        elif item["asset_id"] != reward_asset_id:
+            reason = "payout_asset_id_mismatch"
+        elif asset_kind == "crypto" and (
+            provider != "binance" or reward_network not in item["accepted_networks"]
+        ):
+            reason = "payout_crypto_network_not_exactly_verified"
+        elif asset_kind == "fiat" and (
+            provider == "binance" or reward_network is not None or item["accepted_networks"]
+        ):
+            reason = "payout_fiat_route_mismatch"
         else:
             minimum = _parse_amount(item["minimum_payout"])
             fee = _parse_amount(item["fee_amount"])
@@ -361,13 +552,6 @@ def select_payout_method(
                 reason = "provider_evidence_fee_or_minimum_invalid"
             elif fee > reward_amount or reward_amount - fee < minimum:
                 reason = "net_reward_below_provider_minimum"
-            elif provider == "binance" and (
-                not reward_network or reward_network not in item["accepted_networks"]
-                or _EVM_NETWORK_CHAIN_IDS.get(reward_network) != _CAIP19_EVM_RE.fullmatch(reward_asset_id).group(1)
-            ):
-                reason = "binance_network_not_exactly_verified"
-            elif provider != "binance" and reward_network is not None:
-                reason = "crypto_reward_requires_explicit_conversion_route"
             else:
                 reason = None
         if reason:
@@ -380,8 +564,6 @@ def select_payout_method(
         return PayoutSelection(None, reasons, tuple(rejected))
     selected = min(
         eligible,
-        key=lambda pair: (
-            pair[1], pair[0].provider, pair[0].account_alias,
-        ),
+        key=lambda pair: (pair[1], pair[0].provider, pair[0].account_alias),
     )[0]
     return PayoutSelection(selected, (), tuple(rejected))
