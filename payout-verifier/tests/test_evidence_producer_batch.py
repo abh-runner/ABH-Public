@@ -40,7 +40,39 @@ class Tests(unittest.IsolatedAsyncioTestCase):
   self.assertEqual(saved["validation"]["status"],"HOLD")
   self.assertEqual(saved["validation"]["verified_gates"],[])
   self.assertEqual(saved["reward"]["amount_minor"],2000000)
+  self.assertEqual(saved["producer_version"],"0.2.0")
+  self.assertIn("clawlancer_task_requirements_unverified",saved["issues"])
   self.assertEqual(len(saved["items"]),1)
+ async def test_clawlancer_batch_signs_task_requirements_only_with_structured_acceptance(self):
+  listing_id="listing-scope-1"
+  api_url="https://clawlancer.ai/api/listings/"+listing_id
+  canonical_url="https://clawlancer.ai/marketplace/"+listing_id
+  description=("A narrowly scoped software delivery task with an explicit deliverable.\n\n"
+   "## Requirements\n"
+   "- Implement a stable JSON export endpoint that preserves the documented field names.\n"
+   "- Add pagination support and reject malformed cursor values with a structured error.\n\n"
+   "## Acceptance Criteria\n"
+   "- The endpoint returns a downloadable JSON file containing every required record field.\n"
+   "- Automated tests verify pagination, malformed cursors, and an empty result set.\n")
+  row={"intake_id":"clawlancer:"+listing_id,"source":"clawlancer","source_id":listing_id,"canonical_url":canonical_url}
+  db=DB([row]); urls=[]
+  async def fetch(url):
+   urls.append(url)
+   return Resp({"listing":{"id":listing_id,"title":"Build a stable JSON export endpoint",
+    "description":description,"status":"active","is_active":True,"listing_type":"BOUNTY",
+    "price_wei":"2000000","currency":"USDC","is_negotiable":False}})
+  result=await run_evidence_batch(db,fetcher=fetch,signing_key=KEY,now=NOW,limit=1)
+  self.assertEqual(urls,[api_url])
+  self.assertEqual(result["produced"],1)
+  self.assertEqual(result["failed"],0)
+  saved=json.loads(next(iter(db.saved.values()))["bundle_json"])
+  self.assertEqual(saved["producer_version"],"0.2.0")
+  self.assertEqual({item["type"] for item in saved["items"]},{"reward_terms","task_requirements"})
+  self.assertIn("task_requirements_verified",saved["validation"]["verified_gates"])
+  self.assertTrue(saved["validation"]["reward_verified"])
+  self.assertNotIn("funding_verified",saved["validation"]["verified_gates"])
+  self.assertEqual(saved["validation"]["status"],"HOLD")
+
  async def test_bad_id_or_invalid_listing_does_not_make_proof(self):
   db=DB([{"intake_id":"i","source":"clawlancer","source_id":"expected","canonical_url":"https://clawlancer.ai/marketplace/expected"}])
   async def fetch(url): return Resp({"listing":{"id":"other","status":"active","is_active":True,"listing_type":"BOUNTY","price_usdc":1}})
@@ -110,7 +142,7 @@ class Tests(unittest.IsolatedAsyncioTestCase):
   self.assertEqual(result["produced"],1)
   self.assertEqual(result["failed"],0)
   saved=json.loads(next(iter(db.saved.values()))["bundle_json"])
-  self.assertEqual(saved["producer_version"],"0.2.0")
+  self.assertEqual(saved["producer_version"],"0.3.0")
   self.assertEqual({item["type"] for item in saved["items"]},{"reward_terms","payout_route"})
   self.assertEqual(saved["validation"]["status"],"HOLD")
   self.assertIn("payout_route_verified",saved["validation"]["verified_gates"])
@@ -158,7 +190,7 @@ class Tests(unittest.IsolatedAsyncioTestCase):
   self.assertNotIn("minimum_cashout_verified",saved["validation"]["verified_gates"])
 
  async def test_algora_funded_github_issue_can_add_stripe_connect_payout_route(self):
-  from algora_payout_route_verifier import ALGORA_PAYMENTS_COMMIT_URL, ALGORA_PAYMENTS_URL
+  from algora_payout_route_verifier import ALGORA_PAYMENTS_URL
   canonical_url="https://github.com/example/repo/issues/123"
   repo_url="https://api.github.com/repos/example/repo"
   issue_url=repo_url+"/issues/123"
@@ -180,28 +212,25 @@ class Tests(unittest.IsolatedAsyncioTestCase):
    return Resp(payload)
   class TermsResp:
    status=200
+   url=ALGORA_PAYMENTS_URL
    redirected=False
-   def __init__(self,url,body): self.url=url; self.body=body
-   async def text(self): return self.body
+   async def text(self):
+    return ("Algora partners with Stripe to help you pay collaborators.\n"
+     "Through Stripe Connect, payouts to contributors are supported.\n"
+     "Contributors receive payouts typically 1-3 business days after a payment is completed.\n"
+     "If a contributor does not have all the necessary credentials and authorizations required to receive international payments in their country, Stripe will not process payments to them.\n"
+     "Payouts to the following countries/regions are supported:\n"
+     + "\n".join(["Albania","Algeria","Angola","Antigua & Barbuda","Argentina","Armenia","Australia",
+      "Austria","Azerbaijan","Bahamas","Bahrain","Bangladesh","Belgium","Benin","Bhutan","Bolivia",
+      "Bosnia & Herzegovina","Botswana","Brunei","Bulgaria","Canada","Chile","Colombia","Costa Rica",
+      "Tunisia","United Arab Emirates","United States"])+"\n## Compliance\n")
   async def terms_fetch(url):
    terms_urls.append(url)
-   if url==ALGORA_PAYMENTS_COMMIT_URL:
-    import json
-    stamp=NOW.isoformat().replace("+00:00","Z")
-    return TermsResp(url,json.dumps([{"sha":"a"*40,"commit":{"committer":{"date":stamp}}}]))
-   return TermsResp(url,("Algora partners with Stripe to help you pay collaborators.\n"
-    "Through Stripe Connect, payouts to contributors are supported.\n"
-    "Contributors receive payouts typically 1-3 business days after a payment is completed.\n"
-    "If a contributor does not have all the necessary credentials and authorizations required to receive international payments in their country, Stripe will not process payments to them.\n"
-    "Payouts to the following countries/regions are supported:\n"
-    + "\n".join(["Albania","Algeria","Angola","Antigua & Barbuda","Argentina","Armenia","Australia",
-     "Austria","Azerbaijan","Bahamas","Bahrain","Bangladesh","Belgium","Benin","Bhutan","Bolivia",
-     "Bosnia & Herzegovina","Botswana","Brunei","Bulgaria","Canada","Chile","Colombia","Costa Rica",
-     "Tunisia","United Arab Emirates","United States"])+"\n## Compliance\n"))
+   return TermsResp()
   result=await run_evidence_batch(db,fetcher=lambda _:None,github_fetcher=github_fetch,
    algora_terms_fetcher=terms_fetch,signing_key=KEY,now=NOW,limit=1,run_id="algora-batch-run-1")
   self.assertEqual(github_urls,[repo_url,issue_url,comments_url])
-  self.assertEqual(terms_urls,[ALGORA_PAYMENTS_URL,ALGORA_PAYMENTS_COMMIT_URL])
+  self.assertEqual(terms_urls,[ALGORA_PAYMENTS_URL])
   self.assertEqual(result["produced"],1)
   self.assertEqual(result["failed"],0)
   saved=json.loads(next(iter(db.saved.values()))["bundle_json"])
