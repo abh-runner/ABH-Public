@@ -118,6 +118,7 @@ class PayoutRoutingTests(unittest.TestCase):
         candidate = method(
             "binance",
             evidence_overrides={
+                "asset_kind": "crypto",
                 "accepted_currencies": ("USDC",),
                 "minimum_payout_currency": "USDC",
                 "fee_currency": "USDC",
@@ -239,7 +240,7 @@ class PayoutRoutingTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "at_least_32_bytes"):
             sign_payout_evidence(PayoutEvidence(
                 evidence_id="route-1", platform_id="algora", provider="paypal",
-                account_alias="paypal-primary", payout_country="TN",
+                account_alias="paypal-primary", payout_country="TN", asset_kind="fiat",
                 platform_provider_supported=True, country_supported=True, account_ready=True,
                 accepted_currencies=("USD",), minimum_payout=Decimal("1"),
                 minimum_payout_currency="USD", fee_amount=Decimal("0.5"),
