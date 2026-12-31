@@ -340,6 +340,10 @@ def process_one_public_web_job(queue: SQLiteJobQueue, *, worker_id: str,
     trace = [{"step": "queue_claim", "status": "COMPLETED", "at": started}]
     failure_stage = "browser_operation"
     try:
+        # Initialize the append-only evidence schema before browser work so even
+        # a blocked/failed read leaves a queryable empty evidence ledger.
+        ledger = EvidenceLedger(queue.connection)
+        queue.connection.commit()
         if operation == "search":
             result = browser.search(payload.get("query", ""))
         elif operation == "read":
@@ -362,25 +366,29 @@ def process_one_public_web_job(queue: SQLiteJobQueue, *, worker_id: str,
             (trace_id, job.job_id, task_id, operation, "COMPLETED", None,
              request_hash, output_hash, json.dumps(trace, sort_keys=True), started))
         failure_stage = "evidence_ledger"
-        ledger = EvidenceLedger(queue.connection)
         ledger.add(task_id=task_id, claim=f"Public page read: {safe_result['title']}",
             source_name=((safe_result.get("search_provider") or "Public search") + " public search") if safe_result.get("search") else "Public browser",
             source_uri=safe_result["url"],
             excerpt=_safe_evidence_excerpt(safe_result["text"]), observed_at=completed,
-            confidence=0.6, status="UNVERIFIED", notes="Browser retrieval; content not independently verified.")
+            confidence=0.6)
         if operation == "search":
             for link in safe_result["links"][:MAX_RESULTS]:
                 ledger.add(task_id=task_id, claim=f"Search result: {link['title']}",
                     source_name=(safe_result.get("search_provider") or "Public search") + " public search",
                     source_uri=link["url"],
                     excerpt=link["title"], observed_at=completed, confidence=0.4,
-                    status="UNVERIFIED", notes="Search listing only; visit primary source to verify.")
+                    )
+        # EvidenceLedger is append-only and caller-transaction-owned. Commit its
+        # UNVERIFIED records before the queue opens its own completion transaction.
+        queue.connection.commit()
         failure_stage = "queue_completion"
         queue.complete(job.job_id, worker_id, job.lease_token, now=now)
         queue.connection.commit()
         return {"job_id": job.job_id, "task_id": task_id, "status": "COMPLETED",
             "trace_id": trace_id, "output_hash": output_hash, "output": safe_result}
     except Exception as exc:
+        # Clear any partially inserted evidence/output before recording the failed job.
+        queue.connection.rollback()
         code = exc.args[0] if isinstance(exc, PublicBrowserError) else "public_browser_error"
         decision = classify_blocker(code)
         status = queue.fail(job.job_id, worker_id, job.lease_token,
