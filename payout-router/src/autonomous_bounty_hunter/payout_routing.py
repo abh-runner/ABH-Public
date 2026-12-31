@@ -26,6 +26,7 @@ SNAPSHOT_VERIFIER = "payout_method_snapshot_verifier"
 DEFAULT_EVIDENCE_MAX_AGE = timedelta(hours=24)
 MAX_FUTURE_SKEW = timedelta(seconds=60)
 _CURRENCY_RE = re.compile(r"^[A-Z0-9]{1,12}$")
+_ASSET_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/@#-]{0,255}$")
 _COUNTRY_RE = re.compile(r"^[A-Z]{2}$")
 _NETWORK_RE = re.compile(r"^[A-Z0-9][A-Z0-9:_-]{0,63}$")
 _ALIAS_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:_-]{0,99}$")
@@ -40,7 +41,7 @@ _SNAPSHOT_FIELDS = {
     "type", "verifier", "verification_run_id", "url", "observed_at",
     "verified", "subject", "platform_id", "provider", "account_alias",
     "platform_supported", "enabled", "payout_country", "country_supported",
-    "account_ready", "account_owner_verified", "accepted_currencies", "terms_currency",
+    "account_ready", "account_owner_verified", "accepted_currencies", "terms_currency", "asset_id",
     "minimum_payout", "fee_amount", "accepted_networks",
     "provider_source_urls", "platform_source_urls", SIGNATURE_FIELD,
 }
@@ -161,6 +162,8 @@ def _snapshot_rejection_reason(
     terms_currency = item.get("terms_currency")
     if not isinstance(terms_currency, str) or not _CURRENCY_RE.fullmatch(terms_currency) or terms_currency not in currencies:
         return "provider_evidence_terms_currency_invalid"
+    if not isinstance(item.get("asset_id"), str) or not _ASSET_ID_RE.fullmatch(item["asset_id"]):
+        return "provider_evidence_asset_id_invalid"
     if _parse_amount(item.get("minimum_payout")) is None or _parse_amount(item.get("fee_amount")) is None:
         return "provider_evidence_fee_or_minimum_invalid"
 
@@ -273,6 +276,7 @@ def select_payout_method(
     *,
     reward_amount: Decimal,
     reward_currency: str,
+    reward_asset_id: str,
     payout_country: str,
     platform_id: str,
     attestation_key: str | bytes | None,
@@ -285,6 +289,8 @@ def select_payout_method(
         raise ValueError("reward_amount_must_be_positive_finite_decimal")
     if not isinstance(reward_currency, str) or not _CURRENCY_RE.fullmatch(reward_currency):
         raise ValueError("reward_currency_invalid")
+    if not isinstance(reward_asset_id, str) or not _ASSET_ID_RE.fullmatch(reward_asset_id):
+        raise ValueError("reward_asset_id_invalid")
     if not isinstance(payout_country, str) or not _COUNTRY_RE.fullmatch(payout_country):
         raise ValueError("payout_country_invalid")
     if not isinstance(platform_id, str) or not _PLATFORM_RE.fullmatch(platform_id):
@@ -332,6 +338,8 @@ def select_payout_method(
             reason = "receiving_account_owner_not_verified"
         elif reward_currency not in item["accepted_currencies"]:
             reason = "reward_currency_not_accepted"
+        elif reward_asset_id != item["asset_id"]:
+            reason = "reward_asset_not_exactly_verified"
         elif reward_currency != item["terms_currency"]:
             reason = "payout_terms_currency_mismatch"
         else:
