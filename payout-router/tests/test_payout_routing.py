@@ -227,6 +227,21 @@ class PayoutRoutingTests(unittest.TestCase):
         self.assertNotIn("api_key", PayoutEvidenceEnvelope.__dataclass_fields__)
         self.assertNotIn("wallet_private_key", PayoutEvidenceEnvelope.__dataclass_fields__)
 
+
+    def test_evidence_max_age_cannot_exceed_24_hour_policy(self):
+        candidate = method()
+        with self.assertRaisesRegex(ValueError, "cannot_exceed_24_hours"):
+            self.select([candidate], evidence_max_age=timedelta(hours=25))
+        with self.assertRaisesRegex(ValueError, "cannot_exceed_24_hours"):
+            PayoutEvidenceEnvelope.from_signed_item(
+                snapshot(), attestation_key=KEY, now=NOW,
+                evidence_max_age=timedelta(hours=25),
+            )
+        self.assertEqual(
+            self.select([candidate], evidence_max_age=timedelta(hours=24)).method.provider,
+            "paypal",
+        )
+
     def test_selector_rejects_malformed_input_and_method_collections(self):
         valid = method()
         for overrides in (
