@@ -157,6 +157,59 @@ class Tests(unittest.IsolatedAsyncioTestCase):
   self.assertIn("reward_accumulation_verified",saved["validation"]["verified_gates"])
   self.assertNotIn("minimum_cashout_verified",saved["validation"]["verified_gates"])
 
+ async def test_algora_funded_github_issue_can_add_stripe_connect_payout_route(self):
+  from algora_payout_route_verifier import ALGORA_PAYMENTS_URL
+  canonical_url="https://github.com/example/repo/issues/123"
+  repo_url="https://api.github.com/repos/example/repo"
+  issue_url=repo_url+"/issues/123"
+  comments_url=issue_url+"/comments?per_page=100"
+  row={"intake_id":"github:example/repo#123","source":"github_issues",
+       "source_id":"example/repo#123","canonical_url":canonical_url}
+  db=DB([row]); github_urls=[]; terms_urls=[]
+  repo_payload={"full_name":"example/repo","private":False,"archived":False,"disabled":False,
+   "owner":{"login":"example"},"stargazers_count":100,"name":"repo","created_at":"2020-01-01T00:00:00Z"}
+  issue_payload={"html_url":canonical_url,"state":"open","assignees":[],"locked":False,
+   "pull_request":None,"title":"Add reliable pagination","body":"## Requirements\n- Implement stable cursor pagination and ensure repeated requests return the same ordered records.\n",
+   "labels":[],"created_at":"2026-11-01T00:00:00Z","updated_at":"2026-12-30T00:00:00Z"}
+  comments=[{"user":{"login":"algora[bot]"},"body":"Algora bounty reward: $500 for this issue.",
+   "html_url":canonical_url+"#issuecomment-1","updated_at":"2026-12-30T00:00:00Z"}]
+  async def github_fetch(url):
+   github_urls.append(url)
+   payload={repo_url:repo_payload,issue_url:issue_payload,comments_url:comments}.get(url)
+   if payload is None: raise AssertionError("unexpected GitHub API URL")
+   return Resp(payload)
+  class TermsResp:
+   status=200
+   url=ALGORA_PAYMENTS_URL
+   redirected=False
+   async def text(self):
+    return ("Algora partners with Stripe to help you pay collaborators.\n"
+     "Through Stripe Connect, payouts to contributors are supported.\n"
+     "Contributors receive payouts typically 1-3 business days after a payment is completed.\n"
+     "If a contributor does not have all the necessary credentials and authorizations required to receive international payments in their country, Stripe will not process payments to them.\n"
+     "Payouts to the following countries/regions are supported:\n"
+     + "\n".join(["Albania","Algeria","Angola","Antigua & Barbuda","Argentina","Armenia","Australia",
+      "Austria","Azerbaijan","Bahamas","Bahrain","Bangladesh","Belgium","Benin","Bhutan","Bolivia",
+      "Bosnia & Herzegovina","Botswana","Brunei","Bulgaria","Canada","Chile","Colombia","Costa Rica",
+      "Tunisia","United Arab Emirates","United States"])+"\n## Compliance\n")
+  async def terms_fetch(url):
+   terms_urls.append(url)
+   return TermsResp()
+  result=await run_evidence_batch(db,fetcher=lambda _:None,github_fetcher=github_fetch,
+   algora_terms_fetcher=terms_fetch,signing_key=KEY,now=NOW,limit=1,run_id="algora-batch-run-1")
+  self.assertEqual(github_urls,[repo_url,issue_url,comments_url])
+  self.assertEqual(terms_urls,[ALGORA_PAYMENTS_URL])
+  self.assertEqual(result["produced"],1)
+  self.assertEqual(result["failed"],0)
+  saved=json.loads(next(iter(db.saved.values()))["bundle_json"])
+  self.assertEqual(saved["producer_version"],"0.2.0")
+  self.assertEqual({item["type"] for item in saved["items"]},{"task_requirements","payout_route"})
+  self.assertEqual(saved["validation"]["status"],"HOLD")
+  self.assertIn("task_requirements_verified",saved["validation"]["verified_gates"])
+  self.assertIn("payout_route_verified",saved["validation"]["verified_gates"])
+  self.assertNotIn("country_eligibility_verified",saved["validation"]["verified_gates"])
+  self.assertNotIn("kyc_disclosure_verified",saved["validation"]["verified_gates"])
+
  async def test_key_and_limit_validated(self):
   with self.assertRaises(ValueError):
    await run_evidence_batch(DB([]),fetcher=lambda _:None,signing_key="short",now=NOW)
