@@ -819,7 +819,7 @@ test("Clawlancer adapter rejects malformed feeds and unapproved listing URLs", (
   assert.equal(result.listings.length, 0);
 });
 
-test("persisted PARTIAL scans are successful only when every source succeeded", () => {
+test("persisted PARTIAL scans earn success cooldown when at least one source succeeded", () => {
   assert.equal(isSuccessfulPersistedScan({
     persistenceVerified: true,
     sourceStatuses: [{ status: "SUCCEEDED" }, { status: "SUCCEEDED" }],
@@ -827,6 +827,10 @@ test("persisted PARTIAL scans are successful only when every source succeeded", 
   assert.equal(isSuccessfulPersistedScan({
     persistenceVerified: true,
     sourceStatuses: [{ status: "SUCCEEDED" }, { status: "FAILED" }],
+  }), true);
+  assert.equal(isSuccessfulPersistedScan({
+    persistenceVerified: true,
+    sourceStatuses: [{ status: "FAILED" }, { status: "FAILED" }],
   }), false);
   assert.equal(isSuccessfulPersistedScan({
     persistenceVerified: false,
