@@ -11,6 +11,7 @@ import json
 import re
 from datetime import datetime, timezone
 from typing import Any
+from urllib.parse import parse_qs, urlsplit
 
 from evidence_attestation import sign_evidence_item
 
@@ -57,7 +58,19 @@ def verify_clawlancer_task_requirements(
         f"{API_ORIGIN}/listings/{listing_id}",
     }:
         raise ValueError("clawlancer_canonical_listing_url_invalid")
-    if api_url != f"{API_ORIGIN}/api/listings/{listing_id}":
+    parsed_api = urlsplit(api_url) if isinstance(api_url, str) else None
+    detail_path = f"/api/listings/{listing_id}"
+    valid_api_url = bool(
+        parsed_api and parsed_api.scheme == "https" and parsed_api.hostname == "clawlancer.ai"
+        and parsed_api.port is None and parsed_api.username is None and parsed_api.password is None
+        and parsed_api.fragment == ""
+        and (
+            (parsed_api.path == detail_path and parsed_api.query == "")
+            or (parsed_api.path == "/api/listings" and parsed_api.query in ("", "listing_type=BOUNTY")
+                and (not parsed_api.query or parse_qs(parsed_api.query, keep_blank_values=True) == {"listing_type": ["BOUNTY"]}))
+        )
+    )
+    if not valid_api_url:
         raise ValueError("clawlancer_listing_api_url_invalid")
     if not isinstance(verification_run_id, str) or not _RUN_ID.fullmatch(verification_run_id):
         raise ValueError("verification_run_id_invalid")
