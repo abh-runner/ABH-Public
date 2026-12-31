@@ -274,6 +274,30 @@ test("Solana watcher reaches final no-key RPC after earlier public providers fai
 });
 
 
+test("Solana monitor records sanitized per-provider failures when all RPC endpoints are rate-limited", async()=>{
+  const db=new FakeDB([solWallet]);
+  const seen=[];
+  const fetchImpl=async(url)=>{
+    seen.push(url);
+    return new Response("rate limited",{status:429});
+  };
+  const result=await runWalletDepositMonitor({DB:db},{fetchImpl,now:"2026-11-23T00:01:00.000Z"});
+  assert.equal(result.status,"FAILED");
+  assert.equal(result.outcomes[0].error_kind,"RPC_HTTP_429");
+  assert.deepEqual(result.outcomes[0].rpc_attempts,[
+    {provider_host:"rpc.nodeflare.app",error_kind:"RPC_HTTP_429"},
+    {provider_host:"solana-rpc.publicnode.com",error_kind:"RPC_HTTP_429"},
+    {provider_host:"public-solana-mainnet.rpcnode.dev",error_kind:"RPC_HTTP_429"},
+    {provider_host:"api.mainnet.solana.com",error_kind:"RPC_HTTP_429"},
+    {provider_host:"moltnode.ag",error_kind:"RPC_HTTP_429"},
+  ]);
+  assert.equal(seen.length,5);
+  const persisted=JSON.parse(db.runs.at(-1)[4]);
+  assert.deepEqual(persisted.wallets[0].rpc_attempts,result.outcomes[0].rpc_attempts);
+  assert.equal(JSON.stringify(persisted).includes(solWallet.address),false);
+  assert.equal(JSON.stringify(persisted).includes("https://"),false);
+});
+
 test("Base watcher falls back to the next public RPC when the primary returns HTTP 405", async()=>{
   const db=new FakeDB([baseWallet]);
   const seen=[];
