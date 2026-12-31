@@ -173,6 +173,26 @@ class GitHubTaskRequirementsVerifierTests(unittest.TestCase):
         )
         self.assertFalse(validated["facts"]["task_requirements_verified"])
 
+    def test_missing_explicit_repository_or_issue_safety_fields_fail_closed(self):
+        cases = []
+        missing_archived = documents()
+        missing_archived[BASE].pop("archived")
+        cases.append(missing_archived)
+        missing_disabled = documents()
+        missing_disabled[BASE].pop("disabled")
+        cases.append(missing_disabled)
+        missing_assignees = documents()
+        missing_assignees[ISSUE_API].pop("assignees")
+        cases.append(missing_assignees)
+        missing_locked = documents()
+        missing_locked[ISSUE_API].pop("locked")
+        cases.append(missing_locked)
+        for docs in cases:
+            with self.subTest(docs=docs):
+                result, _ = self.run_verifier(docs)
+                self.assertEqual(result["status"], "HOLD")
+                self.assertIsNone(result["evidence_item"])
+
 
 if __name__ == "__main__":
     unittest.main()
