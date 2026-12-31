@@ -87,6 +87,8 @@ class PayoutRoutingTests(unittest.TestCase):
         candidate = method(
             "binance",
             accepted_currencies=("USDC",),
+            minimum_payout_currency="USDC",
+            fee_currency="USDC",
             accepted_networks=("BASE",),
         )
         result = self.select(
