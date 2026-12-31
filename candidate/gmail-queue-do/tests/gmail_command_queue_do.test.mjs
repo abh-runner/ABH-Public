@@ -282,4 +282,63 @@ describe("GmailCommandQueueDurableObject in the Cloudflare Workers runtime", () 
     expect(malformed.status).toBe(400);
     expect((await malformed.json()).error).toBe("QUEUE_REQUEST_INVALID");
   });
+
+  it("atomically claims both poll nonce and request ID and rejects either replay", async () => {
+    const stub = newQueue();
+    const first = await post(stub, "/internal/replay/claim", {
+      nonce: "nonce_abcdefghijklmnop", requestId: "request_abcdefghijklmnop",
+      nowMs: 1_000, expiresAtMs: 61_000,
+    });
+    expect(first).toEqual({ status: 200, body: { claimed: true } });
+
+    const nonceReplay = await post(stub, "/internal/replay/claim", {
+      nonce: "nonce_abcdefghijklmnop", requestId: "request_qrstuvwxyzABCDEF",
+      nowMs: 2_000, expiresAtMs: 62_000,
+    });
+    expect(nonceReplay).toEqual({ status: 200, body: { claimed: false } });
+
+    const requestReplay = await post(stub, "/internal/replay/claim", {
+      nonce: "nonce_qrstuvwxyzABCDEF", requestId: "request_abcdefghijklmnop",
+      nowMs: 2_000, expiresAtMs: 62_000,
+    });
+    expect(requestReplay).toEqual({ status: 200, body: { claimed: false } });
+  });
+
+  it("serializes concurrent duplicate replay claims and prunes expired identifiers", async () => {
+    const stub = newQueue();
+    const payload = {
+      nonce: "nonce_abcdefghijklmnop", requestId: "request_abcdefghijklmnop",
+      nowMs: 1_000, expiresAtMs: 2_000,
+    };
+    const [left, right] = await Promise.all([
+      post(stub, "/internal/replay/claim", payload),
+      post(stub, "/internal/replay/claim", payload),
+    ]);
+    expect([left.body.claimed, right.body.claimed].filter(Boolean)).toHaveLength(1);
+    expect([left.body.claimed, right.body.claimed].filter(value => value === false)).toHaveLength(1);
+
+    const afterExpiry = await post(stub, "/internal/replay/claim", {
+      nonce: payload.nonce, requestId: payload.requestId,
+      nowMs: 2_000, expiresAtMs: 3_000,
+    });
+    expect(afterExpiry).toEqual({ status: 200, body: { claimed: true } });
+  });
+
+  it("rejects malformed or overlong replay claim windows", async () => {
+    const stub = newQueue();
+    const invalidId = await post(stub, "/internal/replay/claim", {
+      nonce: "short", requestId: "request_abcdefghijklmnop",
+      nowMs: 1_000, expiresAtMs: 2_000,
+    });
+    expect(invalidId.status).toBe(400);
+    expect(invalidId.body.error).toBe("QUEUE_REPLAY_CLAIM_INVALID");
+
+    const longWindow = await post(stub, "/internal/replay/claim", {
+      nonce: "nonce_abcdefghijklmnop", requestId: "request_abcdefghijklmnop",
+      nowMs: 1_000, expiresAtMs: 152_001,
+    });
+    expect(longWindow.status).toBe(400);
+    expect(longWindow.body.error).toBe("QUEUE_REPLAY_CLAIM_INVALID");
+  });
+
 });
