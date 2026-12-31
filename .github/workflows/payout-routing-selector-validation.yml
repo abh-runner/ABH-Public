@@ -1,0 +1,30 @@
+name: Payout-routing selector validation
+on:
+  push:
+    branches:
+      - test/payout-routing-selector-validation-20261231
+    paths:
+      - "payout-routing-selector/**"
+      - ".github/workflows/payout-routing-selector-validation.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  python-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout synthetic validation fixture
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: "3.12"
+      - name: Compile payout selector
+        run: python -m py_compile payout-routing-selector/src/autonomous_bounty_hunter/payout_routing.py
+      - name: Run deterministic selector tests
+        env:
+          PYTHONPATH: payout-routing-selector/src
+        run: python -m unittest discover -s payout-routing-selector/tests -v
