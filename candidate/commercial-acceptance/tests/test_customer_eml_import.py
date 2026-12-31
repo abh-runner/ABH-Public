@@ -153,9 +153,9 @@ class CustomerEmlImportTests(unittest.TestCase):
 
     def test_missing_and_malformed_critical_headers_are_flagged(self):
         raw = (
-            b"From: client@example.com\\r\\n"
-            b"Message-ID: malformed-id\\r\\n"
-            b"Date: not a valid date\\r\\n\\r\\nbody"
+            b"From: client@example.com\r\n"
+            b"Message-ID: malformed-id\r\n"
+            b"Date: not a valid date\r\n\r\nbody"
         )
         record = parse_eml_bytes(raw, imported_at=NOW)
         self.assertIn("message_id_missing_or_malformed", record["review_warnings"])
@@ -164,9 +164,9 @@ class CustomerEmlImportTests(unittest.TestCase):
 
     def test_missing_from_and_duplicate_message_id_are_flagged(self):
         raw = (
-            b"Message-ID: <one@example.com>\\r\\n"
-            b"Message-ID: <two@example.com>\\r\\n"
-            b"Date: Tue, 22 Dec 2026 12:00:00 +0000\\r\\n\\r\\nbody"
+            b"Message-ID: <one@example.com>\r\n"
+            b"Message-ID: <two@example.com>\r\n"
+            b"Date: Tue, 22 Dec 2026 12:00:00 +0000\r\n\r\nbody"
         )
         record = parse_eml_bytes(raw, imported_at=NOW)
         self.assertIn("from_missing_or_ambiguous", record["review_warnings"])
