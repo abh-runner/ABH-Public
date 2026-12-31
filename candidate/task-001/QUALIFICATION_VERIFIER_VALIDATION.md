@@ -1,0 +1,1 @@
+Synthetic validation fixture for the read-only GitHub task-requirements verifier. Contains no private source data, user data, credentials, or mailbox content. See the matching verifier and regression tests under src/ and tests/.
