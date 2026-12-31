@@ -12,10 +12,12 @@ from intake_evidence_verifier import validate_evidence_bundle
 from github_task_requirements_verifier import has_task_requirements, verify_github_task_requirements
 from taskmarket_payout_terms_verifier import verify_taskmarket_reward_accumulation
 from clawlancer_payout_route_verifier import verify_clawlancer_payout_route
+from clawlancer_task_requirements_verifier import verify_clawlancer_task_requirements
 from algora_payout_route_verifier import verify_algora_payout_route
 from autonomous_bounty_hunter.open_task_verifier import verify_github_bounty_issue
 PRODUCER_VERSION="0.1.0"
-CLAWLANCER_TERMS_PRODUCER_VERSION="0.2.0"
+CLAWLANCER_PRODUCER_VERSION="0.2.0"
+CLAWLANCER_TERMS_PRODUCER_VERSION="0.3.0"
 CLAWLANCER_ORIGIN="https://clawlancer.ai"
 MAX_BATCH=25
 GITHUB_ISSUES_PRODUCER_VERSION="0.1.0"
@@ -33,8 +35,19 @@ def build_signed_clawlancer_bundle(listing_payload: Any, *, http_status: int, ap
  result=clawlancer_listing_to_bundle(listing_payload,http_status=http_status,api_url=api_url,
  run_id=run_id or str(uuid.uuid4()),observed_at=stamp,expected_listing_id=listing_id,subject=canonical_url)
  items=[sign_evidence_item(item,signing_key) for item in result.get("items",[])]
- bundle={"items":items,"reward":result.get("reward"),"producer_version":PRODUCER_VERSION,
- "produced_at":stamp,"issues":result.get("issues",[])}
+ issues=list(result.get("issues",[]))
+ source_hash=hashlib.sha256(canonical_url.encode("utf-8")).hexdigest()[:12]
+ run_hash=hashlib.sha256((run_id or str(uuid.uuid4())).encode("utf-8")).hexdigest()[:16]
+ requirements=verify_clawlancer_task_requirements(
+  listing_payload,listing_id=listing_id,canonical_url=canonical_url,api_url=api_url,
+  verification_run_id=f"clawlancer-req-{source_hash}-{run_hash}",
+  signing_key=signing_key,now=observed)
+ if isinstance(requirements.get("evidence_item"),dict):
+  items.append(requirements["evidence_item"])
+ else:
+  issues.append("clawlancer_task_requirements_unverified")
+ bundle={"items":items,"reward":result.get("reward"),"producer_version":CLAWLANCER_PRODUCER_VERSION,
+ "produced_at":stamp,"issues":issues}
  verdict=validate_evidence_bundle(bundle,expected_subject=canonical_url,now=observed,attestation_key=signing_key)
  bundle["validation"]={"status":verdict["status"],"verified_gates":verdict["verified_gates"],"issues":verdict["issues"]}
  return bundle
@@ -163,7 +176,7 @@ async def run_evidence_batch(database:Any,*,fetcher:Any,signing_key:str|bytes,
  if observed.tzinfo is None or observed.utcoffset() is None: raise ValueError("now_must_be_timezone_aware")
  if run_id is not None and (not isinstance(run_id,str) or not run_id.strip()): raise ValueError("evidence_batch_run_id_invalid")
  batch_run_id=run_id or ("abh-evidence-batch-"+uuid.uuid4().hex)
- clawlancer_producer_version=(CLAWLANCER_TERMS_PRODUCER_VERSION if clawlancer_terms_fetcher is not None else PRODUCER_VERSION)
+ clawlancer_producer_version=(CLAWLANCER_TERMS_PRODUCER_VERSION if clawlancer_terms_fetcher is not None else CLAWLANCER_PRODUCER_VERSION)
  taskmarket_producer_version=(TASKMARKET_TERMS_PRODUCER_VERSION if taskmarket_terms_fetcher is not None else TASKMARKET_PRODUCER_VERSION)
  github_issues_producer_version=(GITHUB_ISSUES_ALGORA_PRODUCER_VERSION if algora_terms_fetcher is not None else GITHUB_ISSUES_PRODUCER_VERSION)
  cutoff=(observed.astimezone(timezone.utc)-timedelta(hours=12)).isoformat()
