@@ -182,21 +182,21 @@ async def run_evidence_batch(database:Any,*,fetcher:Any,signing_key:str|bytes,
    if source=="clawlancer":
     bundle=build_signed_clawlancer_bundle(payload,http_status=int(response.status),api_url=api_url,
     listing_id=lid,canonical_url=url,signing_key=signing_key,observed_at=observed,run_id=f"{batch_run_id}:{source}:{lid}")
-   if clawlancer_terms_fetcher is not None:
-    source_hash=hashlib.sha256(lid.encode("utf-8")).hexdigest()[:12]
-    run_hash=hashlib.sha256(batch_run_id.encode("utf-8")).hexdigest()[:16]
-    route=await verify_clawlancer_payout_route(
-     clawlancer_terms_fetcher,canonical_url=url,
-     verification_run_id=f"clawlancer-payout-{source_hash}-{run_hash}",
-     signing_key=signing_key,now=observed)
-    if isinstance(route.get("evidence_item"),dict):
-     bundle["items"].append(route["evidence_item"])
-    else:
-     bundle.setdefault("issues",[]).append("clawlancer_payout_route_unverified")
-    bundle["producer_version"]=clawlancer_producer_version
-    checked=validate_evidence_bundle(bundle,expected_subject=url,now=observed,attestation_key=signing_key)
-    bundle["validation"]={"status":checked["status"],"verified_gates":checked["verified_gates"],
-     "issues":checked["issues"]}
+    if clawlancer_terms_fetcher is not None:
+     source_hash=hashlib.sha256(lid.encode("utf-8")).hexdigest()[:12]
+     run_hash=hashlib.sha256(batch_run_id.encode("utf-8")).hexdigest()[:16]
+     route=await verify_clawlancer_payout_route(
+      clawlancer_terms_fetcher,canonical_url=url,
+      verification_run_id=f"clawlancer-payout-{source_hash}-{run_hash}",
+      signing_key=signing_key,now=observed)
+     if isinstance(route.get("evidence_item"),dict):
+      bundle["items"].append(route["evidence_item"])
+     else:
+      bundle.setdefault("issues",[]).append("clawlancer_payout_route_unverified")
+     bundle["producer_version"]=clawlancer_producer_version
+     checked=validate_evidence_bundle(bundle,expected_subject=url,now=observed,attestation_key=signing_key)
+     bundle["validation"]={"status":checked["status"],"verified_gates":checked["verified_gates"],
+      "issues":checked["issues"]}
    elif source=="taskmarket":
     bundle=build_signed_taskmarket_bundle(payload,http_status=int(response.status),api_url=api_url,
     task_id=lid,canonical_url=url,signing_key=signing_key,observed_at=observed,run_id=f"{batch_run_id}:{source}:{lid}")
