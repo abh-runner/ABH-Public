@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 from evidence_producer import run_evidence_batch
 
 KEY="s"*32
-NOW=datetime(2026, 12, 29, 12, 0, tzinfo=timezone.utc)
+NOW=datetime.now(timezone.utc)
 
 class Statement:
  def __init__(self,db,sql): self.db,self.sql,self.params=db,sql,()
@@ -62,7 +62,7 @@ class Tests(unittest.IsolatedAsyncioTestCase):
    return Resp({"task":{"id":task_id,"chainId":8453,"reward":"7000000",
     "status":"open","phase":"active","mode":"bounty","taskVisibility":"public",
     "hasAccessPassword":False,"stakeRequired":False,"submissionWindowOpen":True,
-    "expiryTime":"2026-12-30T12:00:00Z"}})
+    "expiryTime":"2099-12-30T12:00:00Z"}})
   async def unexpected_clawlancer_fetcher(url):
    raise AssertionError("Taskmarket rows must use the Taskmarket allowlisted fetcher")
   result=await run_evidence_batch(db,fetcher=unexpected_clawlancer_fetcher,
