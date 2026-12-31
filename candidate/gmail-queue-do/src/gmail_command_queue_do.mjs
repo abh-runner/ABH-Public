@@ -4,7 +4,7 @@ const MAX_ATTEMPTS = 5;
 const MAX_BATCH = 5;
 const MAX_LEASE_MS = 5 * 60 * 1000;
 const MAX_BACKOFF_MS = 15 * 60 * 1000;
-const SCHEMA_VERSION = 1;
+const SCHEMA_VERSION = 2;
 const MAX_PAYLOAD_BYTES = 16 * 1024;
 const MAX_RESULT_BYTES = 4 * 1024;
 const MAX_BRIDGE_REPLAY_TTL_MS = 150_000;
@@ -94,7 +94,13 @@ export class GmailCommandQueueDurableObject {
           ON gmail_bridge_replay_keys(expires_at_ms);
       `);
       const version = rows(sql.exec("SELECT version FROM abh_queue_schema WHERE singleton = 1"))[0]?.version;
-      if (version !== SCHEMA_VERSION) throw fail("QUEUE_SCHEMA_VERSION_UNSUPPORTED");
+      if (version === 1) {
+        // Additive v1 -> v2 upgrade: the replay-key table above is created
+        // idempotently before advancing the persisted schema marker.
+        sql.exec("UPDATE abh_queue_schema SET version = ? WHERE singleton = 1", SCHEMA_VERSION);
+      } else if (version !== SCHEMA_VERSION) {
+        throw fail("QUEUE_SCHEMA_VERSION_UNSUPPORTED");
+      }
     });
   }
 
