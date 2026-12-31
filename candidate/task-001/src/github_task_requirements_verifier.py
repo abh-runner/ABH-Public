@@ -130,7 +130,8 @@ def verify_github_task_requirements(
         comments = fetch_json(comments_url)
         if not isinstance(comments, list) or not _bounded_json(comments) or len(comments) > MAX_COMMENTS:
             return {"status": "HOLD", "reason": "issue_comments_response_invalid", "evidence_item": None}
-        owner_login = str((repo_doc.get("owner") or {}).get("login", "")).casefold()
+        owner_data = repo_doc.get("owner")
+        owner_login = str(owner_data.get("login", "")).casefold() if isinstance(owner_data, dict) else ""
         for comment in comments:
             if not isinstance(comment, dict):
                 continue
