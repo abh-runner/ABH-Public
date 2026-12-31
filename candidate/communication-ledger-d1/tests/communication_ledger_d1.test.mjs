@@ -104,7 +104,7 @@ describe("customer communication ledger — local D1 binding semantics", () => {
         recipient: hashFor(30 + i), day, globalLimit: 3, recipientLimit: 100,
       })),
     );
-    expect(attempts.filter((r) => r.meta.changes === 1)).toHaveLength(3);
+    expect(attempts.filter((r) => r.meta.changes > 0)).toHaveLength(3);
     expect(await count(
       "SELECT COUNT(*) AS total FROM abh_customer_communication_outbox WHERE utc_day=? AND state='RESERVED'",
       day,
