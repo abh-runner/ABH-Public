@@ -10,6 +10,7 @@ from clawlancer_reward_adapter import clawlancer_listing_to_bundle
 from evidence_attestation import sign_evidence_item
 from intake_evidence_verifier import validate_evidence_bundle
 from github_task_requirements_verifier import has_task_requirements, verify_github_task_requirements
+from taskmarket_payout_terms_verifier import verify_taskmarket_reward_accumulation
 PRODUCER_VERSION="0.1.0"
 CLAWLANCER_ORIGIN="https://clawlancer.ai"
 MAX_BATCH=25
@@ -128,20 +129,22 @@ async def persist_evidence_bundle(database:Any,*,intake_id:str,source:str,source
  "item_count":len(bundle.get("items",[]))}
 
 async def run_evidence_batch(database:Any,*,fetcher:Any,signing_key:str|bytes,
- taskmarket_fetcher:Any|None=None,github_fetcher:Any|None=None,now:datetime|None=None,limit:int=5,run_id:str|None=None)->dict[str,Any]:
+ taskmarket_fetcher:Any|None=None,taskmarket_terms_fetcher:Any|None=None,
+ github_fetcher:Any|None=None,now:datetime|None=None,limit:int=5,run_id:str|None=None)->dict[str,Any]:
  if isinstance(limit,bool) or not isinstance(limit,int) or not 1<=limit<=MAX_BATCH: raise ValueError("evidence_batch_limit_invalid")
  if not signing_key or len(signing_key)<32: raise ValueError("evidence_signing_key_missing_or_weak")
  observed=now or datetime.now(timezone.utc)
  if observed.tzinfo is None or observed.utcoffset() is None: raise ValueError("now_must_be_timezone_aware")
  if run_id is not None and (not isinstance(run_id,str) or not run_id.strip()): raise ValueError("evidence_batch_run_id_invalid")
  batch_run_id=run_id or ("abh-evidence-batch-"+uuid.uuid4().hex)
+ taskmarket_producer_version=(TASKMARKET_TERMS_PRODUCER_VERSION if taskmarket_terms_fetcher is not None else TASKMARKET_PRODUCER_VERSION)
  cutoff=(observed.astimezone(timezone.utc)-timedelta(hours=12)).isoformat()
  source_filter="'clawlancer','taskmarket','github_issues'" if github_fetcher is not None else "'clawlancer','taskmarket'"
  q=await database.prepare(f"""SELECT i.intake_id,i.source,i.source_id,i.canonical_url
  FROM abh_unified_intake i WHERE i.source IN ({source_filter}) AND i.queue_status IN ('QUEUED','HOLD')
  AND NOT EXISTS(SELECT 1 FROM abh_evidence_bundles b WHERE b.intake_id=i.intake_id AND b.produced_at>=?
  AND b.producer_version=CASE WHEN i.source='taskmarket' THEN ? WHEN i.source='github_issues' THEN ? ELSE ? END)
- ORDER BY i.priority_score DESC,i.last_seen_at DESC LIMIT ?""").bind(cutoff,TASKMARKET_PRODUCER_VERSION,GITHUB_ISSUES_PRODUCER_VERSION,PRODUCER_VERSION,limit).all()
+ ORDER BY i.priority_score DESC,i.last_seen_at DESC LIMIT ?""").bind(cutoff,taskmarket_producer_version,GITHUB_ISSUES_PRODUCER_VERSION,PRODUCER_VERSION,limit).all()
  rows=getattr(q,"results",None)
  if not isinstance(rows,list): raise RuntimeError("evidence_batch_query_invalid")
  produced=[]; failed=0
@@ -179,11 +182,25 @@ async def run_evidence_batch(database:Any,*,fetcher:Any,signing_key:str|bytes,
    elif source=="taskmarket":
     bundle=build_signed_taskmarket_bundle(payload,http_status=int(response.status),api_url=api_url,
     task_id=lid,canonical_url=url,signing_key=signing_key,observed_at=observed,run_id=f"{batch_run_id}:{source}:{lid}")
+    if taskmarket_terms_fetcher is not None:
+     source_hash=hashlib.sha256(lid.encode("utf-8")).hexdigest()[:12]
+     terms=await verify_taskmarket_reward_accumulation(
+      taskmarket_terms_fetcher,canonical_url=url,
+      verification_run_id=f"{batch_run_id}:taskmarket-terms:{source_hash}",
+      signing_key=signing_key,now=observed)
+     if isinstance(terms.get("evidence_item"),dict):
+      bundle["items"].append(terms["evidence_item"])
+     else:
+      bundle.setdefault("issues",[]).append("taskmarket_reward_accumulation_unverified")
+     bundle["producer_version"]=taskmarket_producer_version
+     checked=validate_evidence_bundle(bundle,expected_subject=url,now=observed,attestation_key=signing_key)
+     bundle["validation"]={"status":checked["status"],"verified_gates":checked["verified_gates"],
+      "issues":checked["issues"]}
   except (ValueError,TypeError,RuntimeError,OSError,json.JSONDecodeError) as exc:
    # Persist a sanitized HOLD attempt so a transient bad row cannot monopolize
    # every bounded batch. Never store exception messages, URLs, or credentials.
    failed+=1
-   bundle={"items":[],"reward":None,"producer_version":TASKMARKET_PRODUCER_VERSION if source=="taskmarket" else GITHUB_ISSUES_PRODUCER_VERSION if source=="github_issues" else PRODUCER_VERSION,
+   bundle={"items":[],"reward":None,"producer_version":taskmarket_producer_version if source=="taskmarket" else GITHUB_ISSUES_PRODUCER_VERSION if source=="github_issues" else PRODUCER_VERSION,
     "produced_at":observed.astimezone(timezone.utc).isoformat(),
     "issues":[f"producer_attempt_failed:{type(exc).__name__}"],"producer_run_id":batch_run_id,
     "validation":{"status":"HOLD","verified_gates":[],"issues":["producer_attempt_failed"]}}
@@ -210,6 +227,7 @@ TASKMARKET_ORIGIN="https://api.taskmarket.dev"
 TASKMARKET_WEB_ORIGIN="https://taskmarket.dev"
 TASKMARKET_CHAIN_ID=8453
 TASKMARKET_PRODUCER_VERSION="0.4.0"
+TASKMARKET_TERMS_PRODUCER_VERSION="0.5.0"
 TASKMARKET_NETWORKS={
  8453: {"currency":"USDC"},
  4217: {"currency":"OUSD"},
