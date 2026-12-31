@@ -89,6 +89,7 @@ class PayoutEvidence:
     accepted_networks: tuple[str, ...]
     observed_at: datetime
     source_uri: str
+    source_sha256: str
     attestation_hmac_sha256: str | None = None
 
     def __post_init__(self) -> None:
@@ -150,6 +151,8 @@ class PayoutEvidence:
 
         if not _valid_source_uri(self.provider, self.source_uri):
             raise ValueError("source_uri_not_trusted_for_provider")
+        if not isinstance(self.source_sha256, str) or not _SIGNATURE_RE.fullmatch(self.source_sha256):
+            raise ValueError("source_sha256_invalid")
         if self.attestation_hmac_sha256 is not None and (
             not isinstance(self.attestation_hmac_sha256, str)
             or not _SIGNATURE_RE.fullmatch(self.attestation_hmac_sha256)
@@ -175,6 +178,7 @@ class PayoutEvidence:
             "accepted_networks": list(self.accepted_networks),
             "observed_at": self.observed_at.isoformat().replace("+00:00", "Z"),
             "source_uri": self.source_uri,
+            "source_sha256": self.source_sha256,
         }
 
 
