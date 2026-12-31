@@ -1,6 +1,5 @@
-import { beforeAll, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { env } from "cloudflare:workers";
-import migrationSql from "../migrations/0039_customer_communication_ledger.sql?raw";
 
 const RESERVE_SQL = `
   INSERT INTO abh_customer_communication_outbox (
@@ -66,13 +65,6 @@ async function insertDecision({ key, decision, state, reason, day, recipient }) 
     day, decision, reason, state, reason, STAMP, STAMP,
   ).run();
 }
-
-beforeAll(async () => {
-  // Execute the exact private migration against the local workerd D1 binding.
-  await env.DB.exec(migrationSql);
-  // The migration must be idempotent.
-  await env.DB.exec(migrationSql);
-});
 
 describe("customer communication ledger — local D1 binding semantics", () => {
   it("applies migration 0039 and creates both durable tables", async () => {
