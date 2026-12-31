@@ -3,8 +3,10 @@
 A PayoutMethod is only a typed wrapper around a signed snapshot. Callers cannot
 supply trusted booleans, fee/minimum values, or platform support independently.
 The trusted snapshot verifier must fetch and bind provider, platform, and
-recipient evidence before signing. This module only verifies that envelope and
-selects a route; it never initiates a transfer or changes an account.
+recipient evidence before signing. Payoneer/PayPal snapshots are fiat-code only;
+Binance snapshots currently accept EVM CAIP-19 assets with an exact chain match.
+This module only verifies that envelope and selects a route; it never initiates
+a transfer or changes an account.
 """
 from __future__ import annotations
 
