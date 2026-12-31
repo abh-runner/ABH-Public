@@ -28,6 +28,7 @@ def evidence(provider="paypal", **overrides):
         "provider": provider,
         "account_alias": provider + "-primary",
         "payout_country": "TN",
+        "asset_kind": "fiat",
         "platform_provider_supported": True,
         "country_supported": True,
         "account_ready": True,
@@ -55,6 +56,7 @@ class PayoutRoutingTests(unittest.TestCase):
         values = {
             "reward_amount": Decimal("20"),
             "reward_currency": "USD",
+            "reward_asset_kind": "fiat",
             "payout_country": "TN",
             "platform_id": "algora",
             "attestation_key": KEY,
@@ -99,6 +101,7 @@ class PayoutRoutingTests(unittest.TestCase):
         candidate = method(
             "binance",
             evidence_overrides={
+                "asset_kind": "crypto",
                 "accepted_currencies": ("USDC",),
                 "minimum_payout_currency": "USDC",
                 "fee_currency": "USDC",
@@ -106,7 +109,7 @@ class PayoutRoutingTests(unittest.TestCase):
             },
         )
         result = self.select(
-            [candidate], reward_currency="USDC", reward_network="ETHEREUM",
+            [candidate], reward_currency="USDC", reward_asset_kind="crypto", reward_network="ETHEREUM",
         )
         self.assertIsNone(result.method)
         self.assertIn("binance_network_not_exactly_verified", result.reason_codes)
@@ -122,14 +125,35 @@ class PayoutRoutingTests(unittest.TestCase):
             },
         )
         result = self.select(
-            [candidate], reward_currency="USDC", reward_network="BASE",
+            [candidate], reward_currency="USDC", reward_asset_kind="crypto", reward_network="BASE",
         )
         self.assertEqual(result.method.provider, "binance")
 
     def test_fiat_provider_does_not_implicitly_convert_crypto(self):
-        result = self.select([method()], reward_network="BASE")
+        result = self.select([method()], reward_asset_kind="crypto", reward_network="BASE")
         self.assertIsNone(result.method)
         self.assertIn("crypto_reward_requires_explicit_conversion_route", result.reason_codes)
+
+    def test_crypto_reward_without_network_is_rejected(self):
+        candidate = method("binance", evidence_overrides={
+            "asset_kind": "crypto", "accepted_currencies": ("USDC",),
+            "minimum_payout_currency": "USDC", "fee_currency": "USDC",
+            "accepted_networks": ("BASE",),
+        })
+        result = self.select([candidate], reward_currency="USDC", reward_asset_kind="crypto")
+        self.assertIsNone(result.method)
+        self.assertIn("crypto_reward_network_required", result.reason_codes)
+
+    def test_fiat_reward_cannot_include_chain_network(self):
+        result = self.select([method()], reward_network="BASE")
+        self.assertIsNone(result.method)
+        self.assertIn("fiat_reward_network_not_allowed", result.reason_codes)
+
+    def test_crypto_evidence_requires_binance_and_an_explicit_network(self):
+        with self.assertRaisesRegex(ValueError, "provider_must_be_binance"):
+            evidence("payoneer", asset_kind="crypto", accepted_networks=("BASE",))
+        with self.assertRaisesRegex(ValueError, "requires_network"):
+            evidence("binance", asset_kind="crypto", accepted_networks=())
 
     def test_below_minimum_is_rejected(self):
         result = self.select([
