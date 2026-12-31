@@ -95,7 +95,7 @@ class PublicWebBrowserTests(unittest.TestCase):
         with self.assertRaises(KeyError):
             get_public_web_output(self.queue, result["job_id"])
         evidence = self.queue.connection.execute(
-            "SELECT COUNT(*) AS total FROM task_evidence WHERE task_id=?",
+            "SELECT COUNT(*) AS total FROM evidence_records WHERE task_id=?",
             ("task-challenge",),
         ).fetchone()
         self.assertEqual(evidence["total"], 0)
@@ -137,7 +137,7 @@ class PublicWebBrowserTests(unittest.TestCase):
         self.assertEqual(result["status"], "COMPLETED")
         saved = get_public_web_output(self.queue, job["job_id"])
         self.assertEqual(saved["output"]["links"][0]["url"], "https://example.org/primary")
-        rows = self.queue.connection.execute("SELECT status,source_uri FROM task_evidence WHERE task_id=?",
+        rows = self.queue.connection.execute("SELECT event.status,record.source_uri FROM evidence_records AS record JOIN evidence_status_events AS event ON event.sequence=(SELECT MAX(latest.sequence) FROM evidence_status_events AS latest WHERE latest.evidence_id=record.evidence_id) WHERE record.task_id=?",
             ("task-search",)).fetchall()
         self.assertEqual(len(rows), 2)
         self.assertTrue(all(row["status"] == "UNVERIFIED" for row in rows))
@@ -149,7 +149,7 @@ class PublicWebBrowserTests(unittest.TestCase):
         output = get_public_web_output(self.queue, job["job_id"])["output"]
         self.assertIn("[REDACTED]", output["text"])
         self.assertNotIn("should-be-redacted", output["text"])
-        evidence = self.queue.connection.execute("SELECT excerpt,status FROM task_evidence WHERE task_id=?",
+        evidence = self.queue.connection.execute("SELECT record.excerpt,event.status FROM evidence_records AS record JOIN evidence_status_events AS event ON event.sequence=(SELECT MAX(latest.sequence) FROM evidence_status_events AS latest WHERE latest.evidence_id=record.evidence_id) WHERE record.task_id=?",
             ("task-read",)).fetchone()
         self.assertEqual(evidence["status"], "UNVERIFIED")
         self.assertIn("[REDACTED]", evidence["excerpt"])
