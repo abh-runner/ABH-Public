@@ -13,7 +13,7 @@ from autonomous_bounty_hunter.payout_routing import (
 )
 
 KEY = "payout-router-snapshot-test-key-material-at-least-32-bytes"
-BASE_USDC_ASSET = "eip155:8453/erc20:0x1111111111111111111111111111111111111111"
+SYNTHETIC_BASE_USDC_ASSET = "eip155:8453/erc20:0x1111111111111111111111111111111111111111"  # Synthetic test fixture only; not a live token contract.
 NOW = datetime(2026, 12, 31, 20, 0, tzinfo=timezone.utc)
 
 
@@ -27,9 +27,9 @@ def _sign(item):
 
 def snapshot(provider="paypal", **overrides):
     provider_urls = {
-        "paypal": ["https://developer.paypal.com/payouts/supported-features"],
-        "payoneer": ["https://www.payoneer.com/receiving-accounts/"],
-        "binance": ["https://www.binance.com/en/support/faq/detail/39a6a88400584380b0f0a6f1f5c35ca3"],
+        "paypal": ["https://developer.paypal.com/"],
+        "payoneer": ["https://www.payoneer.com/"],
+        "binance": ["https://www.binance.com/"],
     }[provider]
     item = {
         "type": "payout_method_snapshot",
@@ -55,7 +55,7 @@ def snapshot(provider="paypal", **overrides):
         "fee_amount": "0.50",
         "accepted_networks": ["BASE"] if provider == "binance" else [],
         "provider_source_urls": provider_urls,
-        "platform_source_urls": ["https://docs.taskmarket.dev/features/withdrawals"],
+        "platform_source_urls": ["https://platform.example/"],
     }
     item.update(overrides)
     item["subject"] = (
