@@ -1,0 +1,32 @@
+name: Customer communication ledger D1 validation
+on:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "candidate/communication-ledger-d1/**"
+      - ".github/workflows/communication-ledger-d1-validation.yml"
+permissions:
+  contents: read
+concurrency:
+  group: communication-ledger-d1-validation
+  cancel-in-progress: true
+jobs:
+  d1-runtime-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout public D1 fixture
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "22"
+      - name: Install local-only D1 test dependencies
+        working-directory: candidate/communication-ledger-d1
+        run: npm install --no-package-lock --legacy-peer-deps --no-audit --no-fund
+      - name: Run local D1 binding tests
+        working-directory: candidate/communication-ledger-d1
+        run: npm run test:d1
