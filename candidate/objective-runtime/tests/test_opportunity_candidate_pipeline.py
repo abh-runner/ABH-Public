@@ -48,7 +48,7 @@ class OpportunityCandidatePipelineTests(unittest.TestCase):
         evidence = self.store.list_evidence(self.task_id)
         self.assertEqual(len(evidence), 2)
         self.assertTrue(all(item["status"] == "UNVERIFIED" for item in evidence))
-        self.assertTrue(all("remain unverified" in item["notes"] or "unverified" in item["notes"].lower()
+        self.assertTrue(all("remain unverified" in item["excerpt"] or "unverified" in item["notes"].lower()
                             for item in evidence))
 
     def test_query_relevance_rejects_irrelevant_search_results_and_fills_limit(self):
