@@ -1,6 +1,7 @@
 import unittest
 from datetime import datetime, timezone
 
+from evidence_attestation import sign_evidence_item
 from github_task_requirements_verifier import verify_github_task_requirements
 from intake_evidence_verifier import validate_evidence_bundle
 
@@ -151,6 +152,26 @@ class GitHubTaskRequirementsVerifierTests(unittest.TestCase):
         )
         self.assertEqual(result["status"], "HOLD")
         self.assertTrue(all(url.startswith("https://api.github.com/") for url in calls))
+
+    def test_generic_marketplace_verifier_identity_cannot_assert_github_requirements(self):
+        result, _ = self.run_verifier(documents())
+        item = dict(result["evidence_item"])
+        item["verifier"] = "marketplace_terms_verifier"
+        item = sign_evidence_item(item, KEY)
+        validated = validate_evidence_bundle(
+            {"items": [item]}, expected_subject=CANONICAL, now=NOW, attestation_key=KEY,
+        )
+        self.assertFalse(validated["facts"]["task_requirements_verified"])
+
+    def test_github_api_url_is_not_accepted_as_public_issue_evidence_url(self):
+        result, _ = self.run_verifier(documents())
+        item = dict(result["evidence_item"])
+        item["url"] = ISSUE_API
+        item = sign_evidence_item(item, KEY)
+        validated = validate_evidence_bundle(
+            {"items": [item]}, expected_subject=CANONICAL, now=NOW, attestation_key=KEY,
+        )
+        self.assertFalse(validated["facts"]["task_requirements_verified"])
 
 
 if __name__ == "__main__":
