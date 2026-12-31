@@ -104,7 +104,7 @@ class Tests(unittest.IsolatedAsyncioTestCase):
    terms_urls.append(url)
    return TermsResp()
   result=await run_evidence_batch(db,fetcher=lambda _:None,taskmarket_fetcher=api_fetch,
-   taskmarket_terms_fetcher=terms_fetch,signing_key=KEY,now=NOW,limit=1,run_id="taskmarket-terms-run")
+   taskmarket_terms_fetcher=terms_fetch,signing_key=KEY,now=NOW,limit=1,run_id="taskmarket terms run with spaces")
   self.assertEqual(api_urls,[api_url])
   self.assertEqual(terms_urls,[TASKMARKET_WITHDRAWALS_URL])
   self.assertEqual(result["produced"],1)
