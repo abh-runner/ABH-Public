@@ -153,7 +153,7 @@ class PublicWebBrowserTests(unittest.TestCase):
             ("task-read",)).fetchone()
         self.assertEqual(evidence["status"], "UNVERIFIED")
         self.assertIn("[REDACTED]", evidence["excerpt"])
-        self.assertLessEqual(len(evidence["excerpt"]), 3000)
+        self.assertLessEqual(len(evidence["excerpt"]), 1000)
 
     def test_browser_error_stops_unknown_failure(self):
         class Broken:
