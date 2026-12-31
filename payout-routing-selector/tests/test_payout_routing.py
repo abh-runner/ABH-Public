@@ -39,6 +39,7 @@ def evidence(provider="paypal", **overrides):
         "accepted_networks": (),
         "observed_at": NOW - timedelta(hours=1),
         "source_uri": SOURCE[provider],
+        "source_sha256": "a" * 64,
     }
     values.update(overrides)
     return sign_payout_evidence(PayoutEvidence(**values), KEY)
@@ -164,6 +165,14 @@ class PayoutRoutingTests(unittest.TestCase):
         self.assertIsNone(result.method)
         self.assertIn("provider_evidence_not_verified", result.reason_codes)
 
+    def test_tampered_source_digest_is_rejected(self):
+        original = evidence()
+        tampered = replace(original, source_sha256="b" * 64)
+        self.assertFalse(verify_payout_evidence(tampered, KEY))
+        result = self.select([method(proof=tampered)])
+        self.assertIsNone(result.method)
+        self.assertIn("provider_evidence_not_verified", result.reason_codes)
+
     def test_evidence_is_bound_to_platform_provider_and_account_alias(self):
         cases = (
             evidence(platform_id="clawlancer"),
@@ -204,7 +213,7 @@ class PayoutRoutingTests(unittest.TestCase):
                 accepted_currencies=("USD",), minimum_payout=Decimal("1"),
                 minimum_payout_currency="USD", fee_amount=Decimal("0.5"),
                 fee_currency="USD", accepted_networks=(), observed_at=NOW,
-                source_uri=SOURCE["paypal"],
+                source_uri=SOURCE["paypal"], source_sha256="a" * 64,
             ), "weak")
 
     def test_method_contract_contains_no_credentials_or_unverified_boolean(self):
