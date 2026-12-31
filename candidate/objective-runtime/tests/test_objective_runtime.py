@@ -83,6 +83,18 @@ class ObjectiveRuntimeStoreTests(unittest.TestCase):
         self.assertEqual(rows[0]["evidence_id"], evidence["evidence_id"])
         self.assertEqual(rows[0]["status"], "UNVERIFIED")
 
+    def test_evidence_adapter_never_promotes_records_from_untrusted_callers(self):
+        result = self.store.submit_objective("Keep evidence unverified")
+        task_id = result["plan"]["task_id"]
+        with self.assertRaisesRegex(ValueError, "objective_evidence_must_start_unverified"):
+            self.store.add_evidence(
+                task_id=task_id,
+                claim="Attempted direct promotion",
+                source_name="Untrusted caller",
+                source_uri="https://example.org/claim",
+                status="VERIFIED",
+            )
+
     def test_objective_public_search_task_end_to_end_queue_evidence(self):
         from autonomous_bounty_hunter.public_web_browser import process_one_public_web_job, get_public_web_output
         result = self.store.submit_objective("Find current public work opportunities")
