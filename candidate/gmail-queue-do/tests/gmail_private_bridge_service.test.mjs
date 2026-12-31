@@ -100,7 +100,7 @@ describe("private Gmail poll/ACK service", () => {
     }, SECRET);
     expect((await service.handleAcknowledgement(ack)).kind).toBe("accepted");
     expect((await service.handleAcknowledgement(ack)).kind).toBe("duplicate");
-    const conflicting = await signAcknowledgement({ ackId: id("ack"), commandId: ack.commandId, leaseId: ack.leaseId, clientId: ack.clientId, status: "permanent_failure", issuedAtMs: NOW, result: ack.result }, SECRET);
+    const conflicting = await signAcknowledgement({ ackId: ack.ackId, commandId: ack.commandId, leaseId: ack.leaseId, clientId: ack.clientId, status: "permanent_failure", issuedAtMs: NOW, result: ack.result }, SECRET);
     await expect(service.handleAcknowledgement(conflicting)).rejects.toMatchObject({ code: "QUEUE_ACK_CONFLICT" });
     expect(await post(stub, "/internal/claim", { nowMs: NOW + 1, leaseMs: 60_000, batchSize: 5 })).toEqual({ status: 200, body: [] });
   });
