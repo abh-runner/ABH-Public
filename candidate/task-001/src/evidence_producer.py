@@ -69,6 +69,13 @@ async def build_signed_github_task_requirements_bundle(fetcher:Any,*,repository:
    raise ValueError("github_api_host_rejected")
   response=await fetcher(url)
   status=getattr(response,"status",None)
+  if getattr(response,"redirected",False): raise RuntimeError("github_api_redirect_rejected")
+  response_url=getattr(response,"url",None)
+  if response_url is not None:
+   if not isinstance(response_url,str): raise RuntimeError("github_api_final_url_invalid")
+   final_parsed=urlsplit(response_url)
+   if final_parsed.scheme!="https" or final_parsed.hostname!="api.github.com" or final_parsed.port is not None or final_parsed.username or final_parsed.password or final_parsed.fragment:
+    raise RuntimeError("github_api_final_host_rejected")
   if isinstance(status,bool) or not isinstance(status,int) or status!=200:
    raise RuntimeError("github_api_http_status_invalid")
   text_method=getattr(response,"text",None)
