@@ -13,7 +13,7 @@ from autonomous_bounty_hunter.payout_routing import (
 )
 
 KEY = "payout-router-snapshot-test-key-material-at-least-32-bytes"
-SYNTHETIC_SYNTHETIC_BASE_USDC_ASSET = "eip155:8453/erc20:0x1111111111111111111111111111111111111111"  # Synthetic test fixture only; not a live token contract.
+SYNTHETIC_BASE_USDC_ASSET = "eip155:8453/erc20:0x1111111111111111111111111111111111111111"  # Synthetic test fixture only; not a live token contract.
 NOW = datetime(2026, 12, 31, 20, 0, tzinfo=timezone.utc)
 
 
