@@ -37,6 +37,7 @@ jobs:
           payout-verifier/src/evidence_attestation.py
           payout-verifier/root/autonomous_bounty_hunter/__init__.py
           payout-verifier/root/autonomous_bounty_hunter/open_task_verifier.py
+          payout-verifier/root/autonomous_bounty_hunter/payout_routing.py
           payout-verifier/tests/test_algora_payout_route_verifier.py
           payout-verifier/tests/test_evidence_producer_batch.py
           payout-verifier/tests/test_bounty_payout_route_verifier.py
