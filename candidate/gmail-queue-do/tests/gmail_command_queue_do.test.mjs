@@ -341,4 +341,34 @@ describe("GmailCommandQueueDurableObject in the Cloudflare Workers runtime", () 
     expect(longWindow.body.error).toBe("QUEUE_REPLAY_CLAIM_INVALID");
   });
 
+
+  it("upgrades a v1 object to replay schema v2 and persists replay claims across eviction", async () => {
+    const stub = newQueue();
+    const first = await post(stub, "/internal/replay/claim", {
+      nonce: "nonce_abcdefghijklmnop", requestId: "request_abcdefghijklmnop",
+      nowMs: 1_000, expiresAtMs: 61_000,
+    });
+    expect(first.body.claimed).toBe(true);
+
+    await runInDurableObject(stub, (_instance, state) => {
+      state.storage.sql.exec("DROP TABLE gmail_bridge_replay_keys");
+      state.storage.sql.exec("UPDATE abh_queue_schema SET version=1 WHERE singleton=1");
+    });
+    await evictDurableObject(stub);
+
+    const upgraded = await runInDurableObject(stub, (_instance, state) => ({
+      version: state.storage.sql.exec("SELECT version FROM abh_queue_schema WHERE singleton=1").one().version,
+      replayTable: state.storage.sql.exec(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name='gmail_bridge_replay_keys'",
+      ).toArray().length,
+    }));
+    expect(upgraded).toEqual({ version: 2, replayTable: 1 });
+
+    const replay = await post(stub, "/internal/replay/claim", {
+      nonce: "nonce_abcdefghijklmnop", requestId: "request_abcdefghijklmnop",
+      nowMs: 2_000, expiresAtMs: 62_000,
+    });
+    expect(replay.body.claimed).toBe(false);
+  });
+
 });
