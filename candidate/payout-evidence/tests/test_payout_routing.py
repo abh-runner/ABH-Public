@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 from autonomous_bounty_hunter.payout_routing import PayoutEvidenceEnvelope, PayoutMethod, select_payout_method
-from autonomous_bounty_hunter.reward_evidence import RewardEvidenceEnvelope
+from autonomous_bounty_hunter.reward_evidence import RewardEvidenceEnvelope, reward_evidence_rejection_reason
 
 KEY = "payout-router-snapshot-test-key-material-at-least-32-bytes"
 NOW = datetime(2027, 1, 1, 2, 0, tzinfo=timezone.utc)
@@ -335,6 +335,21 @@ class PayoutRoutingTests(unittest.TestCase):
         self.assertNotIn("password", PayoutEvidenceEnvelope.__dataclass_fields__)
         self.assertNotIn("api_key", PayoutEvidenceEnvelope.__dataclass_fields__)
         self.assertNotIn("wallet_private_key", PayoutEvidenceEnvelope.__dataclass_fields__)
+
+
+
+    def test_reward_rejection_helper_enforces_its_own_age_policy(self):
+        item = reward()
+        self.assertEqual(
+            reward_evidence_rejection_reason(
+                item, KEY, now=NOW, evidence_max_age=timedelta(days=2),
+            ),
+            "reward_evidence_age_policy_invalid",
+        )
+        self.assertEqual(
+            reward_evidence_rejection_reason(item, KEY, now=datetime(2027, 1, 1)),
+            "reward_evidence_timestamp_invalid",
+        )
 
 
 
