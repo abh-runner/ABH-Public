@@ -185,8 +185,9 @@ async function handleCallback(request, env) {
 
 async function handleBridge(request, env, operation) {
   if (request.method !== "POST") return jsonResponse({ error: "METHOD_NOT_ALLOWED" }, 405);
-  if (typeof env.GMAIL_BRIDGE_SECRET !== "string" ||
-      new TextEncoder().encode(env.GMAIL_BRIDGE_SECRET).byteLength < 32) {
+  const secretName = operation === "enqueue" ? "GMAIL_ENQUEUE_SECRET" : "GMAIL_BRIDGE_SECRET";
+  const secret = env[secretName];
+  if (typeof secret !== "string" || new TextEncoder().encode(secret).byteLength < 32) {
     return jsonResponse({ error: "BRIDGE_NOT_CONFIGURED" }, 503);
   }
   if (!env.GMAIL_COMMAND_QUEUE ||
@@ -205,7 +206,7 @@ async function handleBridge(request, env, operation) {
     const queueStub = env.GMAIL_COMMAND_QUEUE.get(id);
     const service = createGmailPrivateBridgeService({
       queueStub,
-      secret: env.GMAIL_BRIDGE_SECRET,
+      secret,
     });
     const result = operation === "poll" ? await service.handlePoll(body)
       : operation === "ack" ? await service.handleAcknowledgement(body)
