@@ -185,6 +185,21 @@ class GmailCommandProducerTests(unittest.TestCase):
             self.enqueue(self.producer(malformed))
         self.assertEqual(caught.exception.code, "response_invalid")
 
+    def test_environment_uses_dedicated_enqueue_secret_name(self):
+        from unittest.mock import patch
+        calls = []
+        values = {
+            "ABH_GMAIL_BRIDGE_URL": "https://gmail-bridge.example.workers.dev",
+            "ABH_GMAIL_ENQUEUE_SECRET": TEST_KEY,
+        }
+        with patch.dict("os.environ", values, clear=True):
+            producer = GmailCommandProducer.from_environment(
+                transport=signed_transport(calls), now_ms=lambda: NOW,
+            )
+        receipt = self.enqueue(producer)
+        self.assertEqual(receipt.kind, "accepted")
+        self.assertEqual(len(calls), 1)
+
     def test_missing_environment_configuration_is_rejected(self):
         from unittest.mock import patch
         with patch.dict("os.environ", {}, clear=True):

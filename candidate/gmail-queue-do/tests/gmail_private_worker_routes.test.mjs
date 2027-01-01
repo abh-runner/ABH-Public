@@ -10,6 +10,7 @@ import {
 } from "../src/gmail_bridge_auth.mjs";
 
 const SECRET = "test-gmail-bridge-secret-at-least-32-bytes";
+const ENQUEUE_SECRET = "test-bridge-key-at-least-32-bytes-long";
 
 function configuration(overrides = {}) {
   const calls = [];
@@ -57,6 +58,7 @@ function configuration(overrides = {}) {
     enqueueRecords,
     env: {
       GMAIL_BRIDGE_SECRET: SECRET,
+      GMAIL_ENQUEUE_SECRET: ENQUEUE_SECRET,
       GMAIL_COMMAND_QUEUE: namespace,
       ...overrides,
     },
@@ -129,6 +131,26 @@ test("private acknowledgement route verifies HMAC and persists an idempotent ACK
   assert.equal(calls[0].body.status, "completed");
 });
 
+test("enqueue and poll/ack credentials are isolated from one another", async () => {
+  const { env } = configuration();
+  const poll = await pollRequest();
+  const enqueue = await enqueueEnvelope();
+
+  const enqueueOnly = { ...env };
+  delete enqueueOnly.GMAIL_BRIDGE_SECRET;
+  const pollResponse = await worker.fetch(new Request("https://adapter.example.workers.dev/internal/bridge/poll", {
+    method: "POST", body: JSON.stringify(poll),
+  }), enqueueOnly);
+  assert.equal(pollResponse.status, 503);
+
+  const bridgeOnly = { ...env };
+  delete bridgeOnly.GMAIL_ENQUEUE_SECRET;
+  const enqueueResponse = await worker.fetch(new Request("https://adapter.example.workers.dev/internal/bridge/enqueue", {
+    method: "POST", body: JSON.stringify(enqueue),
+  }), bridgeOnly);
+  assert.equal(enqueueResponse.status, 503);
+});
+
 test("private bridge routes fail closed when the secret or queue binding is absent", async () => {
   const missingSecret = await worker.fetch(new Request("https://adapter.example.workers.dev/internal/bridge/poll", {
     method: "POST", body: "{}",
@@ -159,7 +181,7 @@ test("private bridge routes enforce POST and bounded JSON requests", async () =>
   assert.equal(malformed.status, 400);
 });
 
-async function enqueueEnvelope(secret = SECRET, overrides = {}) {
+async function enqueueEnvelope(secret = ENQUEUE_SECRET, overrides = {}) {
   const now = Date.now();
   return signEnqueueRequest({
     commandId: "command_000000000002",
@@ -192,7 +214,7 @@ test("Python enqueue producer HMAC matches the shared cross-runtime golden vecto
     signature: "CxuCXorE8wzIiE3uE2e5hxIJdCL9_ZZ2AKwrHYbDH6w",
   };
   const verified = await verifyEnqueueRequest(envelope, {
-    secret: "test-bridge-key-at-least-32-bytes-long",
+    secret: ENQUEUE_SECRET,
     nowMs: 1_800_000_000_000,
   });
   assert.equal(verified.commandId, envelope.commandId);
@@ -229,7 +251,7 @@ test("private enqueue route treats a timestamp-refreshed retry as an idempotent 
   assert.equal((await firstResponse.json()).kind, "accepted");
 
   const retryNow = Date.now() + 1000;
-  const retry = await enqueueEnvelope(SECRET, {
+  const retry = await enqueueEnvelope(ENQUEUE_SECRET, {
     issuedAtMs: retryNow,
     expiresAtMs: retryNow + 60_000,
   });
@@ -250,7 +272,7 @@ test("private enqueue route returns 409 when an idempotency key is reused with c
   }), env);
   assert.equal(firstResponse.status, 200);
 
-  const changed = await enqueueEnvelope(SECRET, {
+  const changed = await enqueueEnvelope(ENQUEUE_SECRET, {
     payload: { to: "buyer@example.com", subject: "Changed draft", body: "Different body." },
   });
   const conflict = await worker.fetch(new Request("https://adapter.example.workers.dev/internal/bridge/enqueue", {
@@ -274,7 +296,7 @@ test("private enqueue route rejects an invalid signature before touching the que
 
 test("private enqueue route rejects unapproved draft fields and unsupported actions", async () => {
   const { env, calls } = configuration();
-  const invalidDraft = await enqueueEnvelope(SECRET, {
+  const invalidDraft = await enqueueEnvelope(ENQUEUE_SECRET, {
     payload: { to: "buyer@example.com", subject: "Draft", body: "Body", bcc: "other@example.com" },
   });
   const badDraftResponse = await worker.fetch(new Request("https://adapter.example.workers.dev/internal/bridge/enqueue", {
@@ -282,7 +304,7 @@ test("private enqueue route rejects unapproved draft fields and unsupported acti
   }), env);
   assert.equal(badDraftResponse.status, 400);
 
-  const unsupported = await enqueueEnvelope(SECRET, {
+  const unsupported = await enqueueEnvelope(ENQUEUE_SECRET, {
     action: "SEND",
     payload: { to: "buyer@example.com", subject: "Do not send", body: "No send." },
   });
