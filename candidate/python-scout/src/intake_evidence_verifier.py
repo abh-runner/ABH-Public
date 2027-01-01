@@ -19,21 +19,21 @@ VERIFIER_BY_TYPE = {
     "funding_proof": "marketplace_funding_verifier",
     "escrow_status": "marketplace_funding_verifier",
     "payment_commitment": "marketplace_funding_verifier",
-    "payout_route": "marketplace_payout_verifier",
+    "payout_route": {"clawlancer_payout_route_verifier", "algora_payout_route_verifier", "bounty_payout_route_verifier"},
     "platform_policy": "platform_policy_verifier",
     "scope_document": "task_scope_verifier",
     "acceptance_criteria": "task_scope_verifier",
     "capability_assessment": "abh_capability_verifier",
     "qa_plan": "abh_qa_verifier",
-    "reward_terms": "marketplace_reward_verifier",
+    "reward_terms": {"marketplace_reward_verifier", "clawlancer_reward_terms_verifier"},
     # Qualification evidence identities are reserved for source-specific
     # verifiers. No host is trusted until an implementation exists.
     "country_eligibility": "marketplace_eligibility_verifier",
     "age_eligibility": "marketplace_eligibility_verifier",
-    "task_requirements": "marketplace_terms_verifier",
+    "task_requirements": {"github_task_requirements_verifier", "clawlancer_task_requirements_verifier"},
     "kyc_requirement_disclosure": "marketplace_terms_verifier",
     "minimum_cashout": "marketplace_payout_verifier",
-    "reward_accumulation": "marketplace_payout_verifier",
+    "reward_accumulation": "taskmarket_reward_accumulation_verifier",
 }
 GATE_TYPES = {
     "canonical_verified": {"canonical_open", "canonical_status"},
@@ -54,6 +54,13 @@ GATE_TYPES = {
 TRUSTED_HOSTS_BY_VERIFIER = {
     "github_issue_verifier": {"github.com", "api.github.com"},
     "marketplace_reward_verifier": {"clawlancer.ai", "api.taskmarket.dev"},
+    "github_task_requirements_verifier": {"github.com"},
+    "taskmarket_reward_accumulation_verifier": {"docs.taskmarket.dev"},
+    "clawlancer_payout_route_verifier": {"clawlancer.ai"},
+    "clawlancer_task_requirements_verifier": {"clawlancer.ai"},
+    "clawlancer_reward_terms_verifier": {"clawlancer.ai"},
+    "algora_payout_route_verifier": {"raw.githubusercontent.com"},
+    "bounty_payout_route_verifier": {"trybounty.ai"},
 }
 MAX_EVIDENCE_AGE = timedelta(hours=24)
 MAX_FUTURE_SKEW = timedelta(seconds=60)
@@ -116,8 +123,11 @@ def validate_evidence_bundle(
         evidence_type = item.get("type")
         verifier = item.get("verifier")
         allowed_hosts = TRUSTED_HOSTS_BY_VERIFIER.get(verifier, set())
+        expected_verifier = VERIFIER_BY_TYPE.get(evidence_type)
+        allowed_verifiers = ({expected_verifier} if isinstance(expected_verifier, str)
+                             else set(expected_verifier or ()))
         if (evidence_type not in VERIFIER_BY_TYPE
-                or verifier != VERIFIER_BY_TYPE.get(evidence_type)
+                or verifier not in allowed_verifiers
                 or not allowed_hosts
                 or not isinstance(item.get("verification_run_id"), str)
                 or not item.get("verification_run_id", "").strip()
