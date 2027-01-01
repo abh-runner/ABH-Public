@@ -23,6 +23,7 @@ from evidence_attestation import sign_evidence_item
 
 API_ORIGIN = "https://api.taskmarket.dev"
 BASE_CHAIN_ID = 8453
+EXPECTED_DIAMOND_VERSION = 35
 PUBLIC_TASK_LIST_URL = API_ORIGIN + "/api/tasks?" + urlencode({
     "status": "open", "chainId": str(BASE_CHAIN_ID), "mode": "bounty", "limit": "50",
 })
@@ -32,6 +33,8 @@ BASESCAN_TX_ORIGIN = "https://basescan.org/tx/"
 BASE_DIAMOND = "0xddc6cc3ed4d11c1f3527b867c7dad4ed9869c33f7"
 BASE_PGTR_FORWARDER = "0x3a4e3cb30d95b3d21db1083136b94a3109e324c6"
 BASE_USDC = "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913"
+DIAMOND_VERSION_SELECTOR = "0xafb38fec"
+USDC_DECIMALS_SELECTOR = "0x313ce567"
 USDC_ASSET_ID = f"eip155:{BASE_CHAIN_ID}/erc20:{BASE_USDC}"
 NETWORK = "BASE"
 TASK_CREATED_TOPIC = "0xe0dc4072f8420c56e984e9c6eec7bad2e5616825f0d1ca581bd96ff3e8eec948"
@@ -252,7 +255,7 @@ async def verify_taskmarket_reward_evidence(
     stake_bps = task.get("stakeBps")
     if isinstance(stake_bps, bool) or not isinstance(stake_bps, int) or not 0 <= stake_bps <= 10_000:
         return _blocked("taskmarket_stake_basis_points_invalid")
-    for field in ("requester", "reward", "expiryTime", "status", "mode", "stakeRequired"):
+    for field in ("requester", "reward", "expiryTime", "status", "mode", "stakeRequired", "stakeBps", "escrowTxHash"):
         if list_task.get(field) != task.get(field):
             return _blocked("taskmarket_public_listing_and_task_detail_mismatch")
     if list_task.get("stakeBps") != stake_bps:
@@ -271,7 +274,25 @@ async def verify_taskmarket_reward_evidence(
         raw_parts.append(raw.encode("utf-8"))
         if not isinstance(code, str) or not _HEX_DATA.fullmatch(code) or code == "0x":
             return _blocked("taskmarket_base_diamond_code_missing")
-        receipt, raw = await _rpc(rpc_fetcher, "eth_getTransactionReceipt", [tx_hash], 3)
+        version, raw = await _rpc(
+            rpc_fetcher, "eth_call",
+            [{"to": BASE_DIAMOND, "data": DIAMOND_VERSION_SELECTOR}, "latest"], 3,
+        )
+        raw_parts.append(raw.encode("utf-8"))
+        if _hex_int(version) != EXPECTED_DIAMOND_VERSION:
+            return _blocked("taskmarket_base_diamond_version_not_approved")
+        token_code, raw = await _rpc(rpc_fetcher, "eth_getCode", [BASE_USDC, "latest"], 4)
+        raw_parts.append(raw.encode("utf-8"))
+        if not isinstance(token_code, str) or not _HEX_DATA.fullmatch(token_code) or token_code == "0x":
+            return _blocked("taskmarket_base_usdc_code_missing")
+        decimals, raw = await _rpc(
+            rpc_fetcher, "eth_call",
+            [{"to": BASE_USDC, "data": USDC_DECIMALS_SELECTOR}, "latest"], 5,
+        )
+        raw_parts.append(raw.encode("utf-8"))
+        if _hex_int(decimals) != 6:
+            return _blocked("taskmarket_base_usdc_decimals_mismatch")
+        receipt, raw = await _rpc(rpc_fetcher, "eth_getTransactionReceipt", [tx_hash], 6)
         raw_parts.append(raw.encode("utf-8"))
         if not isinstance(receipt, dict):
             return _blocked("taskmarket_escrow_receipt_missing")
@@ -283,13 +304,13 @@ async def verify_taskmarket_reward_evidence(
         block_hash = receipt.get("blockHash")
         if block_number is None or not isinstance(block_hash, str) or not _TX_HASH.fullmatch(block_hash):
             return _blocked("taskmarket_escrow_receipt_block_invalid")
-        latest_number, raw = await _rpc(rpc_fetcher, "eth_blockNumber", [], 4)
+        latest_number, raw = await _rpc(rpc_fetcher, "eth_blockNumber", [], 7)
         raw_parts.append(raw.encode("utf-8"))
         latest = _hex_int(latest_number)
         if latest is None or latest - block_number + 1 < MIN_CONFIRMATIONS:
             return _blocked("taskmarket_escrow_confirmation_depth_insufficient")
         block, raw = await _rpc(
-            rpc_fetcher, "eth_getBlockByNumber", [hex(block_number), False], 5,
+            rpc_fetcher, "eth_getBlockByNumber", [hex(block_number), False], 8,
         )
         raw_parts.append(raw.encode("utf-8"))
         if not isinstance(block, dict) or str(block.get("hash", "")).lower() != block_hash.lower():
@@ -301,7 +322,7 @@ async def verify_taskmarket_reward_evidence(
             return _blocked("taskmarket_task_created_escrow_event_mismatch")
         task_call = await _rpc(
             rpc_fetcher, "eth_call",
-            [{"to": BASE_DIAMOND, "data": GET_TASK_SELECTOR + task_id[2:]}, "latest"], 6,
+            [{"to": BASE_DIAMOND, "data": GET_TASK_SELECTOR + task_id[2:]}, "latest"], 9,
         )
         task_record, raw = task_call
         raw_parts.append(raw.encode("utf-8"))
