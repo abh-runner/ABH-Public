@@ -81,6 +81,15 @@ class GmailCommandProducerTests(unittest.TestCase):
         self.assertNotIn("fingerprint", envelope)
         self.assertEqual(envelope["expiresAtMs"] - envelope["issuedAtMs"], 120_000)
 
+    def test_python_hmac_matches_shared_worker_enqueue_golden_vector(self):
+        calls = []
+        receipt = self.enqueue(self.producer(signed_transport(calls)))
+        self.assertEqual(receipt.command_id, "c89698c34d143f237be3b78eda69e00b")
+        self.assertEqual(
+            calls[0]["envelope"]["signature"],
+            "CxuCXorE8wzIiE3uE2e5hxIJdCL9_ZZ2AKwrHYbDH6w",
+        )
+
     def test_same_idempotency_key_produces_stable_command_id_across_retries(self):
         calls = []
         times = iter((NOW, NOW + 1000))
