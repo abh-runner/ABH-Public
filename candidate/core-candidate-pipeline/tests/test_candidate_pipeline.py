@@ -242,6 +242,7 @@ class CandidatePipelineIntegrationTests(unittest.TestCase):
             {"base_commit": self.base, "task_id": "../unsafe"},
             {"base_commit": self.base, "task_id": "valid", "oversized": "x" * 65000},
             {"base_commit": self.base, "task_id": "valid", "data_class": "secret"},
+            {"base_commit": self.base, "task_id": "valid", "data_class": []},
         ):
             with self.assertRaises(CandidatePipelineError):
                 pipeline.build(payload)

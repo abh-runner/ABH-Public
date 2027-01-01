@@ -55,7 +55,7 @@ class CandidateSandboxPipeline:
                 or not isinstance(task_id, str)
                 or not re.fullmatch(r"[a-zA-Z0-9._-]{1,100}", task_id)):
             raise CandidatePipelineError("task_base_or_id_invalid")
-        if data_class is not None and data_class not in {"public", "owner_approved_repo_code"}:
+        if data_class is not None and (not isinstance(data_class, str) or data_class not in {"public", "owner_approved_repo_code"}):
             raise CandidatePipelineError("candidate_data_classification_invalid")
         try:
             payload_bytes = json.dumps(payload, ensure_ascii=False, allow_nan=False).encode("utf-8")
