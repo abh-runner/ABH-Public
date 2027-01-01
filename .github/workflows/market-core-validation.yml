@@ -40,6 +40,10 @@ jobs:
         run: node --check candidate/market-scheduler/src/taskmarket_escrow_verifier.mjs
       - name: Run Taskmarket escrow verifier regression tests
         run: node --test candidate/market-scheduler/tests/taskmarket_escrow_verifier.test.mjs
+      - name: Syntax-check wallet monitor
+        run: node --check candidate/market-scheduler/src/wallet_monitor.mjs
+      - name: Run wallet monitor regression tests
+        run: node --test candidate/market-scheduler/tests/wallet_monitor.test.mjs
 
 
   rpc-health-probe:
