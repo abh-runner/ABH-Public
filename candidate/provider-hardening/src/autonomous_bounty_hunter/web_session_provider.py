@@ -24,6 +24,15 @@ class WebSessionProviderError(RuntimeError):
     """Sanitized failure from an interactive AI web-session bridge."""
 
 
+class ClassifiedPatch(str):
+    """Patch text tagged with the data class actually used to build its prompt."""
+
+    def __new__(cls, text: str, data_class: str) -> "ClassifiedPatch":
+        patch = super().__new__(cls, text)
+        patch.data_class = data_class
+        return patch
+
+
 def invoke_web_session_provider(
     *,
     provider: str,
@@ -152,7 +161,7 @@ def make_candidate_patch_provider(
         patch = result["text"].strip() + "\n"
         if not (patch.startswith("diff --git ") or patch.startswith("--- ")) or "\n+++ " not in patch or "\n@@ " not in patch:
             raise WebSessionProviderError("provider_output_not_unified_diff")
-        return patch
+        return ClassifiedPatch(patch, data_class)
     return provide
 
 
