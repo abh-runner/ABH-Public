@@ -15,6 +15,11 @@ const MAX_LEASE_MS = 5 * 60 * 1000;
 const POLL_ISSUER = "abh-gmail-bridge";
 const POLL_AUDIENCE = "abh-command-queue";
 const CLIENT_ID = "project-gmail-bridge";
+const ENQUEUE_DOMAIN = "ABH-GMAIL-ENQUEUE-V1\n";
+const ENQUEUE_ISSUER = "abh-enqueue-producer";
+const ENQUEUE_AUDIENCE = "abh-command-queue";
+const ENQUEUE_CLIENT_ID = "abh-command-producer";
+const MAX_ENQUEUE_BYTES = 24 * 1024;
 
 function fail(code) { const error = new Error(code); error.code = code; throw error; }
 function utf8(value) { return new TextEncoder().encode(value); }
@@ -165,4 +170,76 @@ export async function verifyBatchResponse(response, { secret, nowMs = Date.now()
     commands.push(verified);
   }
   return Object.freeze({ requestId: response.requestId, clientId: response.clientId, commands: Object.freeze(commands) });
+}
+
+
+function validateEnqueuePayload(action, payload) {
+  if (!boundedPlainObject(payload, MAX_COMMAND_BYTES)) fail("BRIDGE_ENQUEUE_PAYLOAD_INVALID");
+  const keys = Object.keys(payload);
+  const allowed = action === "PING" ? []
+    : action === "READ_METADATA" ? ["maxResults"]
+    : action === "CREATE_DRAFT" ? ["to", "subject", "body"] : null;
+  if (!allowed || keys.some(key => !allowed.includes(key))) fail("BRIDGE_ENQUEUE_PAYLOAD_FIELDS_INVALID");
+  if (action === "READ_METADATA" && payload.maxResults !== undefined &&
+      (!Number.isInteger(payload.maxResults) || payload.maxResults < 1 || payload.maxResults > 25)) {
+    fail("BRIDGE_ENQUEUE_PAYLOAD_INVALID");
+  }
+  if (action === "CREATE_DRAFT") {
+    if (typeof payload.to !== "string" || payload.to.length > 254 ||
+        !/^[A-Za-z0-9.!#$%&'*+=?^`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$/.test(payload.to) ||
+        typeof payload.subject !== "string" || !payload.subject.trim() || payload.subject.length > 200 ||
+        /[\r\n\x00-\x1f\x7f]/.test(payload.subject) ||
+        typeof payload.body !== "string" || utf8(payload.body).byteLength > 16 * 1024 ||
+        payload.body.includes("\u0000")) fail("BRIDGE_ENQUEUE_PAYLOAD_INVALID");
+  }
+}
+
+export async function signEnqueueRequest(fields, secret, { cryptoImpl = globalThis.crypto } = {}) {
+  const request = {
+    ...fields,
+    v: VERSION,
+    type: "ENQUEUE",
+    issuer: ENQUEUE_ISSUER,
+    audience: ENQUEUE_AUDIENCE,
+    clientId: ENQUEUE_CLIENT_ID,
+  };
+  return Object.freeze({ ...request, signature: await signature(ENQUEUE_DOMAIN, request, secret, cryptoImpl) });
+}
+
+export async function verifyEnqueueRequest(request, {
+  secret,
+  nowMs = Date.now(),
+  cryptoImpl = globalThis.crypto,
+} = {}) {
+  checkSecret(secret);
+  if (!request || typeof request !== "object" || Array.isArray(request)) fail("BRIDGE_ENQUEUE_INVALID");
+  if (utf8(JSON.stringify(request)).byteLength > MAX_ENQUEUE_BYTES) fail("BRIDGE_ENQUEUE_TOO_LARGE");
+  const keys = ["v", "type", "issuer", "audience", "clientId", "commandId", "idempotencyKey",
+    "fingerprint", "action", "payload", "issuedAtMs", "expiresAtMs", "signature"];
+  exactKeys(request, keys, "BRIDGE_ENQUEUE_FIELDS_INVALID");
+  if (request.v !== VERSION || request.type !== "ENQUEUE" || request.issuer !== ENQUEUE_ISSUER ||
+      request.audience !== ENQUEUE_AUDIENCE || request.clientId !== ENQUEUE_CLIENT_ID) {
+    fail("BRIDGE_ENQUEUE_PEER_INVALID");
+  }
+  const { signature: supplied, ...unsigned } = request;
+  await verifySignature(ENQUEUE_DOMAIN, unsigned, secret, supplied, cryptoImpl);
+  if (!validId(request.commandId) || !validId(request.idempotencyKey) ||
+      typeof request.fingerprint !== "string" || !/^[a-f0-9]{64}$/.test(request.fingerprint)) {
+    fail("BRIDGE_ENQUEUE_IDENTITY_INVALID");
+  }
+  if (!Number.isSafeInteger(request.issuedAtMs) || !Number.isSafeInteger(request.expiresAtMs) ||
+      request.issuedAtMs > nowMs + MAX_FUTURE_SKEW_MS || request.expiresAtMs <= nowMs ||
+      request.expiresAtMs <= request.issuedAtMs || request.expiresAtMs - request.issuedAtMs > MAX_TTL_MS) {
+    fail("BRIDGE_ENQUEUE_TIME_INVALID");
+  }
+  if (!["PING", "READ_METADATA", "CREATE_DRAFT"].includes(request.action)) fail("BRIDGE_ENQUEUE_ACTION_NOT_ALLOWED");
+  validateEnqueuePayload(request.action, request.payload);
+  return Object.freeze({
+    commandId: request.commandId,
+    idempotencyKey: request.idempotencyKey,
+    fingerprint: request.fingerprint,
+    action: request.action,
+    payload: request.payload,
+    expiresAtMs: request.expiresAtMs,
+  });
 }
