@@ -1,5 +1,6 @@
 name: Market core Node.js validation
 on:
+  workflow_dispatch:
   pull_request:
     branches:
       - main
