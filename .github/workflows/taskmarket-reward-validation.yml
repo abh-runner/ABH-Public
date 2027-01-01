@@ -1,5 +1,6 @@
 name: Taskmarket reward evidence public validation
 on:
+  workflow_dispatch:
   pull_request:
     branches: [main]
     paths:

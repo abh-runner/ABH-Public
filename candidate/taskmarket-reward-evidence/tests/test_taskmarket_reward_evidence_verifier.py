@@ -2,6 +2,7 @@
 import json
 import unittest
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 from evidence_attestation import verify_evidence_item
 from autonomous_bounty_hunter.reward_evidence import RewardEvidenceEnvelope
@@ -182,6 +183,23 @@ def make_environment(**changes):
         )
 
     return api_fetcher, rpc_fetcher, calls
+
+
+class PinnedConstantFormatTests(unittest.TestCase):
+    """Fakes reuse the constants, so a mistyped constant must be caught here."""
+
+    def test_addresses_are_20_bytes_and_topics_are_32_bytes(self):
+        for address in (BASE_DIAMOND, BASE_PGTR_FORWARDER, BASE_USDC):
+            self.assertRegex(address, r"^0x[0-9a-f]{40}$")
+        for topic in (TASK_CREATED_TOPIC, ESCROW_FUNDED_TOPIC):
+            self.assertRegex(topic, r"^0x[0-9a-f]{64}$")
+
+    def test_diamond_matches_market_scheduler_verifier(self):
+        source = (
+            Path(__file__).resolve().parents[2]
+            / "market-scheduler" / "src" / "taskmarket_escrow_verifier.mjs"
+        ).read_text(encoding="utf-8")
+        self.assertIn(f'TASKMARKET_DIAMOND = "{BASE_DIAMOND}"', source)
 
 
 class TaskmarketRewardEvidenceTests(unittest.IsolatedAsyncioTestCase):
