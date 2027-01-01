@@ -4,9 +4,10 @@ const MAX_ATTEMPTS = 5;
 const MAX_BATCH = 5;
 const MAX_LEASE_MS = 5 * 60 * 1000;
 const MAX_BACKOFF_MS = 15 * 60 * 1000;
-const SCHEMA_VERSION = 1;
+const SCHEMA_VERSION = 2;
 const MAX_PAYLOAD_BYTES = 16 * 1024;
 const MAX_RESULT_BYTES = 4 * 1024;
+const MAX_BRIDGE_REPLAY_TTL_MS = 150_000;
 
 function fail(code) {
   const error = new Error(code);
@@ -83,9 +84,23 @@ export class GmailCommandQueueDurableObject {
           ON gmail_commands(status, available_at_ms, created_at_ms);
         CREATE INDEX IF NOT EXISTS gmail_commands_expired
           ON gmail_commands(status, lease_expires_at_ms);
+        CREATE TABLE IF NOT EXISTS gmail_bridge_replay_keys (
+          key_type TEXT NOT NULL CHECK (key_type IN ('nonce','request')),
+          key_value TEXT NOT NULL,
+          expires_at_ms INTEGER NOT NULL,
+          PRIMARY KEY (key_type, key_value)
+        );
+        CREATE INDEX IF NOT EXISTS gmail_bridge_replay_expiry
+          ON gmail_bridge_replay_keys(expires_at_ms);
       `);
       const version = rows(sql.exec("SELECT version FROM abh_queue_schema WHERE singleton = 1"))[0]?.version;
-      if (version !== SCHEMA_VERSION) throw fail("QUEUE_SCHEMA_VERSION_UNSUPPORTED");
+      if (version === 1) {
+        // Additive v1 -> v2 upgrade: the replay-key table above is created
+        // idempotently before advancing the persisted schema marker.
+        sql.exec("UPDATE abh_queue_schema SET version = ? WHERE singleton = 1", SCHEMA_VERSION);
+      } else if (version !== SCHEMA_VERSION) {
+        throw fail("QUEUE_SCHEMA_VERSION_UNSUPPORTED");
+      }
     });
   }
 
@@ -102,6 +117,7 @@ export class GmailCommandQueueDurableObject {
       if (url.pathname === "/internal/enqueue") result = this.enqueue(body);
       else if (url.pathname === "/internal/claim") result = this.claim(body);
       else if (url.pathname === "/internal/ack") result = this.acknowledge(body);
+      else if (url.pathname === "/internal/replay/claim") result = { claimed: this.claimReplay(body) };
       else throw fail("QUEUE_NOT_FOUND");
       return Response.json(result, { status: 200, headers: { "cache-control": "no-store" } });
     } catch (error) {
@@ -163,6 +179,26 @@ export class GmailCommandQueueDurableObject {
         return { commandId: row.command_id, action: row.action, payload: JSON.parse(row.payload_json),
           attempt, leaseId, leaseExpiresAtMs: expires };
       });
+    });
+  }
+
+  claimReplay({ nonce, requestId, expiresAtMs, nowMs = Date.now() }) {
+    if (!validId(nonce) || !validId(requestId) || !Number.isSafeInteger(nowMs) ||
+        !Number.isSafeInteger(expiresAtMs) || expiresAtMs <= nowMs ||
+        expiresAtMs - nowMs > MAX_BRIDGE_REPLAY_TTL_MS) {
+      throw fail("QUEUE_REPLAY_CLAIM_INVALID");
+    }
+    return this.ctx.storage.transactionSync(() => {
+      const sql = this.ctx.storage.sql;
+      sql.exec("DELETE FROM gmail_bridge_replay_keys WHERE expires_at_ms <= ?", nowMs);
+      const prior = rows(sql.exec(
+        "SELECT key_type FROM gmail_bridge_replay_keys WHERE (key_type='nonce' AND key_value=?) OR (key_type='request' AND key_value=?) LIMIT 1",
+        nonce, requestId,
+      ))[0];
+      if (prior) return false;
+      sql.exec("INSERT INTO gmail_bridge_replay_keys(key_type,key_value,expires_at_ms) VALUES ('nonce',?,?)", nonce, expiresAtMs);
+      sql.exec("INSERT INTO gmail_bridge_replay_keys(key_type,key_value,expires_at_ms) VALUES ('request',?,?)", requestId, expiresAtMs);
+      return true;
     });
   }
 
