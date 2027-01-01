@@ -17,7 +17,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Compile exact Taskmarket fixture
-        run: python -m py_compile candidate/taskmarket-reward-evidence/src/taskmarket_reward_evidence_verifier.py candidate/taskmarket-reward-evidence/src/evidence_attestation.py candidate/taskmarket-reward-evidence/src/autonomous_bounty_hunter/reward_evidence.py candidate/taskmarket-reward-evidence/tests/test_taskmarket_reward_evidence_verifier.py
+        run: python -m py_compile candidate/taskmarket-reward-evidence/src/taskmarket_reward_evidence_verifier.py candidate/taskmarket-reward-evidence/src/taskmarket_reward_signer_route.py candidate/taskmarket-reward-evidence/src/evidence_attestation.py candidate/taskmarket-reward-evidence/src/autonomous_bounty_hunter/reward_evidence.py candidate/taskmarket-reward-evidence/tests/test_taskmarket_reward_evidence_verifier.py candidate/taskmarket-reward-evidence/tests/test_taskmarket_reward_signer_route.py
       - name: Run read-only Taskmarket verifier tests
         env:
           PYTHONPATH: candidate/taskmarket-reward-evidence/src
