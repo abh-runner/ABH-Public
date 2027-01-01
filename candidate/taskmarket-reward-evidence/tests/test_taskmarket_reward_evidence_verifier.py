@@ -387,7 +387,7 @@ class TaskmarketRewardEvidenceTests(unittest.IsolatedAsyncioTestCase):
         api_fetcher, rpc_fetcher, _ = make_environment(
             task={"stakeBps": stake_bps},
             receipt={"logs": [task_created_log(stake_bps=stake_bps)]},
-            rpc_results={"eth_call": task_record(stake_bps=stake_bps)},
+            rpc_results={"eth_call_task": task_record(stake_bps=stake_bps)},
         )
         result = await verify_taskmarket_reward_evidence(
             api_fetcher, rpc_fetcher, canonical_task_id=TASK_ID,
