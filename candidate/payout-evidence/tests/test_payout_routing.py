@@ -314,7 +314,10 @@ class PayoutRoutingTests(unittest.TestCase):
         crypto_reward = envelope(reward(
             reward_currency="USDC", asset_kind="crypto", asset_id=BASE_USDC, network="BASE",
         ))
-        result = self.select([method("paypal")], reward_evidence=crypto_reward)
+        fiat_candidate = method(
+            "paypal", accepted_currencies=["USDC"], terms_currency="USDC", asset_id="USDC",
+        )
+        result = self.select([fiat_candidate], reward_evidence=crypto_reward)
         self.assertIsNone(result.method)
         self.assertIn("reward_asset_not_exactly_verified", result.reason_codes)
 
