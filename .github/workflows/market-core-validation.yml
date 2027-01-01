@@ -6,6 +6,7 @@ on:
       - main
     paths:
       - "candidate/market-core/**"
+      - "candidate/market-scheduler/**"
       - ".github/workflows/market-core-validation.yml"
 permissions:
   contents: read
@@ -29,3 +30,24 @@ jobs:
         run: node --check candidate/market-core/src/market_core.mjs
       - name: Run market core regression tests
         run: node --test candidate/market-core/tests/market_core.test.mjs
+      - name: Syntax-check Taskmarket escrow verifier
+        run: node --check candidate/market-scheduler/src/taskmarket_escrow_verifier.mjs
+      - name: Run Taskmarket escrow verifier regression tests
+        run: node --test candidate/market-scheduler/tests/taskmarket_escrow_verifier.test.mjs
+
+
+  rpc-health-probe:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Checkout public candidate
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "22"
+      - name: Probe public Base and Tempo JSON-RPC endpoints (read-only)
+        run: node candidate/market-scheduler/scripts/taskmarket_rpc_health_probe.mjs
