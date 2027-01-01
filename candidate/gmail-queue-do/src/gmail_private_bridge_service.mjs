@@ -3,6 +3,7 @@ import {
   signBatchResponse,
   verifyPollRequest,
   verifyAcknowledgement,
+  verifyEnqueueRequest,
 } from "./gmail_bridge_auth.mjs";
 
 const CLIENT_ID = "project-gmail-bridge";
@@ -80,6 +81,22 @@ export function createGmailPrivateBridgeService({
     }, secret, { cryptoImpl });
   }
 
+  async function handleEnqueue(envelope) {
+    const nowMs = validNow(now());
+    const verified = await verifyEnqueueRequest(envelope, { secret, nowMs, cryptoImpl });
+    const result = await queueCall("/internal/enqueue", {
+      commandId: verified.commandId,
+      idempotencyKey: verified.idempotencyKey,
+      fingerprint: verified.fingerprint,
+      action: verified.action,
+      payload: verified.payload,
+      nowMs,
+    });
+    if (!result || !["accepted", "duplicate"].includes(result.kind) ||
+        result.commandId !== verified.commandId) throw fail("BRIDGE_ENQUEUE_RESPONSE_INVALID");
+    return Object.freeze({ kind: result.kind, commandId: result.commandId });
+  }
+
   async function handleAcknowledgement(ack) {
     const nowMs = validNow(now());
     const idempotencyStore = {
@@ -94,5 +111,5 @@ export function createGmailPrivateBridgeService({
     return verifyAcknowledgement(ack, { secret, nowMs, idempotencyStore, cryptoImpl });
   }
 
-  return Object.freeze({ handlePoll, handleAcknowledgement });
+  return Object.freeze({ handleEnqueue, handlePoll, handleAcknowledgement });
 }
