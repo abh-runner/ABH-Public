@@ -17,15 +17,18 @@ import json
 import re
 from datetime import datetime, timezone
 from typing import Any, Callable
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 
 from evidence_attestation import sign_evidence_item
 
 API_ORIGIN = "https://api.taskmarket.dev"
+BASE_CHAIN_ID = 8453
+PUBLIC_TASK_LIST_URL = API_ORIGIN + "/api/tasks?" + urlencode({
+    "status": "open", "chainId": str(BASE_CHAIN_ID), "mode": "bounty", "limit": "50",
+})
 RPC_URL = "https://mainnet.base.org/"
 TASKMARKET_DOCS_URL = "https://docs.taskmarket.dev/smart-contracts/events"
 BASESCAN_TX_ORIGIN = "https://basescan.org/tx/"
-BASE_CHAIN_ID = 8453
 BASE_DIAMOND = "0xddc6cc3ed4d11c1f3527b867c7dad4ed9869c33f7"
 BASE_PGTR_FORWARDER = "0x3a4e3cb30d95b3d21db1083136b94a3109e324c6"
 BASE_USDC = "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913"
@@ -116,7 +119,7 @@ async def _rpc(
 
 
 def _task_created_log(receipt: dict[str, Any], *, task_id: str, requester: str,
-                      reward: int, expiry: int) -> bool:
+                      reward: int, expiry: int, stake_bps: int) -> bool:
     logs = receipt.get("logs")
     if not isinstance(logs, list):
         return False
@@ -141,7 +144,7 @@ def _task_created_log(receipt: dict[str, Any], *, task_id: str, requester: str,
         return False
     raw = bytes.fromhex(data[2:])
     words = [int.from_bytes(raw[i:i + 32], "big") for i in range(0, len(raw), 32)]
-    return words == [reward, expiry, 0, 0]
+    return words == [reward, expiry, 0, stake_bps]
 
 
 def _decode_task_record(value: Any) -> dict[str, Any] | None:
@@ -192,6 +195,23 @@ async def verify_taskmarket_reward_evidence(
     api_url = f"{API_ORIGIN}/api/tasks/{quote(task_id, safe='')}"
     raw_parts: list[bytes] = []
     try:
+        list_response = await api_fetcher(PUBLIC_TASK_LIST_URL)
+        list_raw = await _response_text(
+            list_response, url=PUBLIC_TASK_LIST_URL, max_bytes=MAX_API_BYTES,
+        )
+        raw_parts.append(list_raw.encode("utf-8"))
+        public_listing = json.loads(list_raw)
+        if (not isinstance(public_listing, dict)
+                or not isinstance(public_listing.get("tasks"), list)):
+            return _blocked("taskmarket_public_task_list_schema_invalid")
+        listed = [
+            entry for entry in public_listing["tasks"]
+            if isinstance(entry, dict) and isinstance(entry.get("id"), str)
+            and entry["id"].lower() == task_id
+        ]
+        if len(listed) != 1:
+            return _blocked("taskmarket_task_not_in_public_open_listing")
+        list_task = listed[0]
         api_response = await api_fetcher(api_url)
         api_raw = await _response_text(api_response, url=api_url, max_bytes=MAX_API_BYTES)
         raw_parts.append(api_raw.encode("utf-8"))
@@ -205,6 +225,13 @@ async def verify_taskmarket_reward_evidence(
         return _blocked("taskmarket_task_api_identity_mismatch")
     if task.get("status") != "open" or task.get("mode") != "bounty":
         return _blocked("taskmarket_task_not_open_bounty")
+    pending_actions = task.get("pendingActions")
+    if not isinstance(pending_actions, list) or not any(
+        isinstance(action, dict) and action.get("role") == "worker"
+        and action.get("action") == "submit"
+        for action in pending_actions
+    ):
+        return _blocked("taskmarket_worker_submit_action_not_available")
     if task.get("stakeRequired") is not False:
         return _blocked("taskmarket_worker_stake_not_supported")
     requester = task.get("requester")
@@ -222,6 +249,14 @@ async def verify_taskmarket_reward_evidence(
     if expiry_time is None or expiry_time <= observed:
         return _blocked("taskmarket_task_expired_or_expiry_invalid")
     expiry = int(expiry_time.timestamp())
+    stake_bps = task.get("stakeBps")
+    if isinstance(stake_bps, bool) or not isinstance(stake_bps, int) or not 0 <= stake_bps <= 10_000:
+        return _blocked("taskmarket_stake_basis_points_invalid")
+    for field in ("requester", "reward", "expiryTime", "status", "mode", "stakeRequired"):
+        if list_task.get(field) != task.get(field):
+            return _blocked("taskmarket_public_listing_and_task_detail_mismatch")
+    if list_task.get("stakeBps") != stake_bps:
+        return _blocked("taskmarket_public_listing_and_task_detail_mismatch")
     tx_hash = task.get("escrowTxHash")
     if not isinstance(tx_hash, str) or not _TX_HASH.fullmatch(tx_hash):
         return _blocked("taskmarket_escrow_transaction_hash_missing")
@@ -260,7 +295,8 @@ async def verify_taskmarket_reward_evidence(
         if not isinstance(block, dict) or str(block.get("hash", "")).lower() != block_hash.lower():
             return _blocked("taskmarket_escrow_receipt_block_reorged")
         if not _task_created_log(
-            receipt, task_id=task_id, requester=requester, reward=reward, expiry=expiry,
+            receipt, task_id=task_id, requester=requester, reward=reward,
+            expiry=expiry, stake_bps=stake_bps,
         ):
             return _blocked("taskmarket_task_created_escrow_event_mismatch")
         task_call = await _rpc(
@@ -275,7 +311,7 @@ async def verify_taskmarket_reward_evidence(
         if (current["id"] != task_id or current["requester"] != requester.lower()
                 or current["status"] != 0 or current["mode"] != BOUNTY_MODE
                 or current["reward"] != reward or current["expiry"] != expiry
-                or current["stake_required"] != 0 or current["stake_bps"] != 0):
+                or current["stake_required"] != 0 or current["stake_bps"] != stake_bps):
             return _blocked("taskmarket_onchain_task_state_or_terms_mismatch")
     except _Rejected as exc:
         return _blocked(str(exc))
@@ -302,6 +338,7 @@ async def verify_taskmarket_reward_evidence(
         "asset_id": USDC_ASSET_ID,
         "network": NETWORK,
         "source_urls": [
+            PUBLIC_TASK_LIST_URL,
             api_url,
             BASESCAN_TX_ORIGIN + tx_hash,
             RPC_URL,
