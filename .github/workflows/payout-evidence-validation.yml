@@ -1,0 +1,24 @@
+name: Signed reward evidence public validation
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "candidate/payout-evidence/**"
+      - ".github/workflows/payout-evidence-validation.yml"
+permissions:
+  contents: read
+jobs:
+  focused-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: "3.12"
+      - name: Compile exact fixture
+        run: python -m py_compile candidate/payout-evidence/src/autonomous_bounty_hunter/reward_evidence.py candidate/payout-evidence/src/autonomous_bounty_hunter/payout_routing.py candidate/payout-evidence/tests/test_payout_routing.py
+      - name: Run signed reward and payout evidence tests
+        env:
+          PYTHONPATH: candidate/payout-evidence/src
+        run: python -m unittest discover -s candidate/payout-evidence/tests -v
