@@ -50,10 +50,13 @@ class CandidateSandboxPipeline:
             raise CandidatePipelineError("task_payload_invalid")
         base = payload.get("base_commit")
         task_id = payload.get("task_id")
+        data_class = payload.get("data_class")
         if (not isinstance(base, str) or not self.SHA_RE.fullmatch(base)
                 or not isinstance(task_id, str)
                 or not re.fullmatch(r"[a-zA-Z0-9._-]{1,100}", task_id)):
             raise CandidatePipelineError("task_base_or_id_invalid")
+        if data_class is not None and data_class not in {"public", "owner_approved_repo_code"}:
+            raise CandidatePipelineError("candidate_data_classification_invalid")
         try:
             payload_bytes = json.dumps(payload, ensure_ascii=False, allow_nan=False).encode("utf-8")
         except (TypeError, ValueError, OverflowError):
@@ -80,7 +83,12 @@ class CandidateSandboxPipeline:
                 or not self.DIGEST_RE.fullmatch(str(result.get("diff_sha256", "")))
                 or not self.SHA_RE.fullmatch(str(result.get("source_sha256", "")))):
             raise CandidatePipelineError("builder_candidate_digest_invalid")
-        return result
+        candidate = dict(result)
+        if data_class is not None:
+            # Preserve the caller's explicit classification for the independent reviewer.
+            # The provider adapter separately enforces owner approval for private code.
+            candidate["data_class"] = data_class
+        return candidate
 
     def read_diff_for_review(self, candidate: Mapping[str, Any]) -> str:
         """Read the exact candidate commit diff for a separate reviewer, without executing it."""
