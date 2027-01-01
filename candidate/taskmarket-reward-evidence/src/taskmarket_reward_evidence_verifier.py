@@ -38,6 +38,7 @@ USDC_DECIMALS_SELECTOR = "0x313ce567"
 USDC_ASSET_ID = f"eip155:{BASE_CHAIN_ID}/erc20:{BASE_USDC}"
 NETWORK = "BASE"
 TASK_CREATED_TOPIC = "0xe0dc4072f8420c56e984e9c6eec7bad2e5616825f0d1ca581bd96ff3e8eec948"
+ESCROW_FUNDED_TOPIC = "0x201d660f753914e19eddd41fa59c8765f90e47e94e92d03ea727a9280636ed79"
 BOUNTY_MODE = "0xa81913a5"
 GET_TASK_SELECTOR = "0x15a29035"
 MAX_API_BYTES = 250_000
@@ -148,6 +149,35 @@ def _task_created_log(receipt: dict[str, Any], *, task_id: str, requester: str,
     raw = bytes.fromhex(data[2:])
     words = [int.from_bytes(raw[i:i + 32], "big") for i in range(0, len(raw), 32)]
     return words == [reward, expiry, 0, stake_bps]
+
+
+def _escrow_funded_log(receipt: dict[str, Any], *, task_id: str, requester: str,
+                       reward: int) -> bool:
+    logs = receipt.get("logs")
+    if not isinstance(logs, list):
+        return False
+    expected_payer = "0x" + ("0" * 24) + requester[2:].lower()
+    matches = []
+    for entry in logs:
+        if not isinstance(entry, dict) or str(entry.get("address", "")).lower() != BASE_DIAMOND:
+            continue
+        topics = entry.get("topics")
+        if (not isinstance(topics, list) or len(topics) != 3
+                or str(topics[0]).lower() != ESCROW_FUNDED_TOPIC
+                or str(topics[1]).lower() != task_id.lower()):
+            continue
+        matches.append((topics, entry.get("data")))
+    if len(matches) != 1:
+        return False
+    topics, data = matches[0]
+    if str(topics[2]).lower() != expected_payer:
+        return False
+    if not isinstance(data, str) or not _HEX_DATA.fullmatch(data) or len(data) != 2 + 2 * 64:
+        return False
+    raw = bytes.fromhex(data[2:])
+    words = [int.from_bytes(raw[i:i + 32], "big") for i in range(0, len(raw), 32)]
+    # ITMPEscrow.Component.Task is enum value 0.
+    return words == [reward, 0]
 
 
 def _decode_task_record(value: Any) -> dict[str, Any] | None:
@@ -320,6 +350,10 @@ async def verify_taskmarket_reward_evidence(
             expiry=expiry, stake_bps=stake_bps,
         ):
             return _blocked("taskmarket_task_created_escrow_event_mismatch")
+        if not _escrow_funded_log(
+            receipt, task_id=task_id, requester=requester, reward=reward,
+        ):
+            return _blocked("taskmarket_escrow_funded_event_mismatch")
         task_call = await _rpc(
             rpc_fetcher, "eth_call",
             [{"to": BASE_DIAMOND, "data": GET_TASK_SELECTOR + task_id[2:]}, "latest"], 9,
