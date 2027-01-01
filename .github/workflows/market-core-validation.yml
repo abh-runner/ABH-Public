@@ -1,6 +1,12 @@
 name: Market core Node.js validation
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - "candidate/market-scheduler/scripts/taskmarket_rpc_health_probe.mjs"
+      - ".github/workflows/market-core-validation.yml"
   pull_request:
     branches:
       - main
@@ -37,7 +43,7 @@ jobs:
 
 
   rpc-health-probe:
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && contains(github.event.head_commit.message, '[run-rpc-probe]'))
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
