@@ -169,7 +169,7 @@ class GmailCommandProducer:
         now_ms: Callable[[], int] | None = None,
     ) -> "GmailCommandProducer":
         endpoint = os.environ.get("ABH_GMAIL_BRIDGE_URL", "")
-        secret = os.environ.get("ABH_GMAIL_BRIDGE_SECRET", "")
+        secret = os.environ.get("ABH_GMAIL_ENQUEUE_SECRET", "")
         if not endpoint or not secret:
             raise GmailProducerError("producer_not_configured")
         return cls(endpoint, secret, transport=transport, now_ms=now_ms)
