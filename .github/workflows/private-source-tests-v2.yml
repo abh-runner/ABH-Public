@@ -1,5 +1,10 @@
 name: Private source tests on public runner v2
 on:
+  push:
+    branches:
+      - "private-test/**"
+    paths:
+      - "candidate/private-source-test-ref.txt"
   workflow_dispatch:
     inputs:
       ref:
@@ -15,9 +20,24 @@ jobs:
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 25
-    env:
-      SOURCE_REF: ${{ inputs.ref }}
     steps:
+      - name: Checkout public test request
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          path: public-runner
+          persist-credentials: false
+      - name: Resolve private source revision
+        env:
+          INPUT_REF: ${{ inputs.ref }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            source_ref="$INPUT_REF"
+          else
+            source_ref="$(cat public-runner/candidate/private-source-test-ref.txt)"
+          fi
+          printf '%s' "$source_ref" | grep -Eq '^[0-9a-f]{40}$' || { echo '::error::private source ref must be a full lowercase 40-character commit SHA'; exit 1; }
+          echo "SOURCE_REF=$source_ref" >> "$GITHUB_ENV"
       - name: Check private source connection settings
         env:
           SOURCE_REPOSITORY: ${{ vars.ABH_SOURCE_REPOSITORY }}
@@ -30,7 +50,7 @@ jobs:
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: ${{ vars.ABH_SOURCE_REPOSITORY }}
-          ref: ${{ inputs.ref }}
+          ref: ${{ env.SOURCE_REF }}
           token: ${{ secrets.ABH_SOURCE_READ_TOKEN }}
           path: private-source
           persist-credentials: false
