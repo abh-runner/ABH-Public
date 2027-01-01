@@ -4,6 +4,7 @@ on:
     branches: [main]
     paths:
       - "candidate/taskmarket-reward-evidence/**"
+      - "candidate/taskmarket-render-route/**"
       - ".github/workflows/taskmarket-reward-validation.yml"
 permissions:
   contents: read
@@ -21,4 +22,6 @@ jobs:
       - name: Run read-only Taskmarket verifier tests
         env:
           PYTHONPATH: candidate/taskmarket-reward-evidence/src
-        run: python -m unittest discover -s candidate/taskmarket-reward-evidence/tests -v
+        run: |
+          python -m unittest discover -s candidate/taskmarket-reward-evidence/tests -v
+          PYTHONPATH=candidate/taskmarket-reward-evidence/src python -m unittest discover -s candidate/taskmarket-render-route/tests -v
