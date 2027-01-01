@@ -378,10 +378,10 @@ def select_payout_method(
             reason = "receiving_account_owner_not_verified"
         elif reward_currency not in item["accepted_currencies"]:
             reason = "reward_currency_not_accepted"
-        elif reward_asset_id != item["asset_id"]:
-            reason = "reward_asset_not_exactly_verified"
         elif reward_currency != item["terms_currency"]:
             reason = "payout_terms_currency_mismatch"
+        elif reward_asset_id != item["asset_id"]:
+            reason = "reward_asset_not_exactly_verified"
         else:
             minimum = _parse_amount(item["minimum_payout"])
             fee = _parse_amount(item["fee_amount"])
