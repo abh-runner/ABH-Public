@@ -217,7 +217,15 @@ class TaskmarketRewardEvidenceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["reason"], "taskmarket_worker_stake_not_supported")
 
     async def test_task_identity_requester_and_reward_fields_are_strict(self):
-        result, _ = await self.verify(task={"id": "0x" + "aa" * 32})
+        public_listing_task = {
+            "id": TASK_ID, "requester": REQUESTER, "reward": str(REWARD),
+            "expiryTime": datetime.fromtimestamp(EXPIRY, timezone.utc).isoformat().replace("+00:00", "Z"),
+            "status": "open", "mode": "bounty", "stakeRequired": False, "stakeBps": 0,
+        }
+        result, _ = await self.verify(
+            task={"id": "0x" + "aa" * 32},
+            api_options={"list_tasks": [public_listing_task]},
+        )
         self.assertEqual(result["reason"], "taskmarket_task_api_identity_mismatch")
         result, _ = await self.verify(task={"requester": "not-an-address"})
         self.assertEqual(result["reason"], "taskmarket_requester_address_invalid")
