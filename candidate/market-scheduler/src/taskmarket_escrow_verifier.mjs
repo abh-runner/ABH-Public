@@ -170,6 +170,28 @@ export function verifyTaskmarketEscrowReceipt(receipt, latestBlock, listing) {
   };
 }
 
+async function fetchWithSafeRedirects(url, request, fetchImpl, network) {
+  const original = new URL(url);
+  let currentUrl = original.toString();
+  for (let redirects = 0; redirects <= 2; redirects += 1) {
+    const response = await fetchImpl(currentUrl, { ...request, redirect: "manual" });
+    if (![301, 302, 303, 307, 308].includes(Number(response?.status))) return response;
+    const location = response?.headers?.get?.("location");
+    if (!location) throw new Error(network.rpcErrorPrefix + "_redirect_location_missing");
+    let next;
+    try { next = new URL(location, currentUrl); } catch {
+      throw new Error(network.rpcErrorPrefix + "_redirect_url_invalid");
+    }
+    if (next.protocol !== "https:" || next.hostname !== original.hostname
+        || next.username || next.password || next.hash || next.port) {
+      throw new Error(network.rpcErrorPrefix + "_redirect_rejected");
+    }
+    if (redirects === 2) throw new Error(network.rpcErrorPrefix + "_redirect_limit");
+    currentUrl = next.toString();
+  }
+  throw new Error(network.rpcErrorPrefix + "_redirect_limit");
+}
+
 async function rpcCall(rpcUrl, method, params, fetchImpl, network) {
   const prefix = network.rpcErrorPrefix;
   let endpoint;
@@ -183,13 +205,12 @@ async function rpcCall(rpcUrl, method, params, fetchImpl, network) {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), RPC_TIMEOUT_MS);
   try {
-    const response = await fetchImpl(endpoint.toString(), {
+    const response = await fetchWithSafeRedirects(endpoint.toString(), {
       method: "POST",
       headers: { "content-type": "application/json", accept: "application/json" },
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
-      redirect: "error",
       signal: controller.signal,
-    });
+    }, fetchImpl, network);
     if (!response?.ok) throw new Error(prefix + "_http_error");
     const raw = await response.text();
     if (new TextEncoder().encode(raw).byteLength > MAX_RPC_RESPONSE_BYTES) {
@@ -214,11 +235,16 @@ function rpcEndpoints(rpcUrl, network) {
   return [...new Set([...(configured ? [configured] : []), ...fallbacks])];
 }
 
-async function rpcCallWithFallback(urls, method, params, fetchImpl, network) {
+async function rpcCallWithFallback(urls, method, params, fetchImpl, network, expectedChainId = null) {
   let lastError;
   for (const url of urls) {
     try {
-      return { result: await rpcCall(url, method, params, fetchImpl, network), endpoint: url };
+      const result = await rpcCall(url, method, params, fetchImpl, network);
+      if (expectedChainId !== null && parseUint(result) !== BigInt(expectedChainId)) {
+        lastError = new Error(network.rpcErrorPrefix + "_chain_id_mismatch");
+        continue;
+      }
+      return { result, endpoint: url };
     } catch (error) {
       lastError = error;
     }
@@ -241,19 +267,15 @@ export async function verifyTaskmarketEscrow(listing, {
   if (!network || !listing || listing.source !== "taskmarket") {
     return { status: "FAILED", reason: "taskmarket_chain_unsupported" };
   }
-  if (network.chainId === 8453 && !rpcUrl) {
-    return { status: "DEFERRED", reason: "base_rpc_not_configured" };
-  }
   const txHash = String(listing.escrowTxHash ?? "").toLowerCase();
   if (!isHex(txHash, 32)) return { status: "FAILED", reason: "escrow_transaction_hash_missing" };
   try {
     const endpoints = rpcEndpoints(rpcUrl, network);
     let trustedEndpoints = endpoints;
     if (latestBlock === null) {
-      const chain = await rpcCallWithFallback(endpoints, "eth_chainId", [], fetchImpl, network);
-      if (parseUint(chain.result) !== BigInt(network.chainId)) {
-        return { status: "FAILED", reason: "rpc_chain_id_mismatch" };
-      }
+      const chain = await rpcCallWithFallback(
+        endpoints, "eth_chainId", [], fetchImpl, network, network.chainId,
+      );
       trustedEndpoints = [chain.endpoint, ...endpoints.filter(url => url !== chain.endpoint)];
     }
     const receiptResult = await rpcCallWithFallback(trustedEndpoints, "eth_getTransactionReceipt", [txHash], fetchImpl, network);
@@ -267,7 +289,9 @@ export async function verifyTaskmarketEscrow(listing, {
     )).result;
     return verifyTaskmarketEscrowReceipt(receiptResult.result, head, listing);
   } catch (error) {
-    return { status: "DEFERRED", reason: deferredRpcReason(error, network) };
+    const reason = deferredRpcReason(error, network);
+    if (reason.endsWith("_chain_id_mismatch")) return { status: "FAILED", reason: "rpc_chain_id_mismatch" };
+    return { status: "DEFERRED", reason };
   }
 }
 
@@ -370,23 +394,13 @@ export async function verifyAndPersistTaskmarketEscrows({
 
   for (const [chainId, group] of groups) {
     const network = TASKMARKET_NETWORKS[chainId];
-    if (network.chainId === 8453 && !rpcUrl) {
-      summary.deferred += group.length;
-      summary.deferred_reasons.base_rpc_not_configured =
-        (summary.deferred_reasons.base_rpc_not_configured ?? 0) + group.length;
-      continue;
-    }
     let head;
     let activeRpcUrl;
     try {
       const endpoints = rpcEndpoints(network.chainId === 8453 ? rpcUrl : null, network);
-      const chainResult = await rpcCallWithFallback(endpoints, "eth_chainId", [], fetchImpl, network);
-      if (parseUint(chainResult.result) !== BigInt(network.chainId)) {
-        summary.failed += group.length;
-        summary.failed_reasons.rpc_chain_id_mismatch =
-          (summary.failed_reasons.rpc_chain_id_mismatch ?? 0) + group.length;
-        continue;
-      }
+      const chainResult = await rpcCallWithFallback(
+        endpoints, "eth_chainId", [], fetchImpl, network, network.chainId,
+      );
       const headResult = await rpcCallWithFallback(
         [chainResult.endpoint, ...endpoints.filter(url => url !== chainResult.endpoint)],
         "eth_blockNumber",
@@ -398,8 +412,14 @@ export async function verifyAndPersistTaskmarketEscrows({
       activeRpcUrl = headResult.endpoint;
     } catch (error) {
       const reason = deferredRpcReason(error, network);
-      summary.deferred += group.length;
-      summary.deferred_reasons[reason] = (summary.deferred_reasons[reason] ?? 0) + group.length;
+      if (reason.endsWith("_chain_id_mismatch")) {
+        summary.failed += group.length;
+        summary.failed_reasons.rpc_chain_id_mismatch =
+          (summary.failed_reasons.rpc_chain_id_mismatch ?? 0) + group.length;
+      } else {
+        summary.deferred += group.length;
+        summary.deferred_reasons[reason] = (summary.deferred_reasons[reason] ?? 0) + group.length;
+      }
       continue;
     }
 
