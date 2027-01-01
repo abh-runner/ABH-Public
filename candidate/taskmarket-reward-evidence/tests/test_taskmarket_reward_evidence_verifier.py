@@ -7,8 +7,9 @@ from evidence_attestation import verify_evidence_item
 from autonomous_bounty_hunter.reward_evidence import RewardEvidenceEnvelope
 from taskmarket_reward_evidence_verifier import (
     API_ORIGIN, BASE_DIAMOND, BASE_PGTR_FORWARDER, BASE_USDC, BOUNTY_MODE,
-    DIAMOND_VERSION_SELECTOR, EXPECTED_DIAMOND_VERSION, GET_TASK_SELECTOR,
-    MIN_CONFIRMATIONS, NETWORK, PUBLIC_TASK_LIST_URL, RPC_URL, TASK_CREATED_TOPIC,
+    DIAMOND_VERSION_SELECTOR, ESCROW_FUNDED_TOPIC, EXPECTED_DIAMOND_VERSION,
+    GET_TASK_SELECTOR, MIN_CONFIRMATIONS, NETWORK, PUBLIC_TASK_LIST_URL, RPC_URL,
+    TASK_CREATED_TOPIC,
     USDC_DECIMALS_SELECTOR,
     USDC_ASSET_ID, verify_taskmarket_reward_evidence,
 )
@@ -72,6 +73,16 @@ class FakeResponse:
         return self.body
 
 
+def escrow_funded_log(*, task_id=TASK_ID, payer=REQUESTER, amount=REWARD, component=0):
+    payer_topic = "0x" + ("0" * 24) + payer[2:].lower()
+    data = "0x" + word(amount) + word(component)
+    return {
+        "address": BASE_DIAMOND,
+        "topics": [ESCROW_FUNDED_TOPIC, task_id, payer_topic],
+        "data": data,
+    }
+
+
 def make_environment(**changes):
     task = {
         "id": TASK_ID,
@@ -92,7 +103,7 @@ def make_environment(**changes):
         "to": BASE_PGTR_FORWARDER,
         "blockNumber": hex(BLOCK_NUMBER),
         "blockHash": BLOCK_HASH,
-        "logs": [task_created_log()],
+        "logs": [task_created_log(), escrow_funded_log()],
     }
     receipt.update(changes.pop("receipt", {}))
     rpc_results = {
@@ -214,7 +225,7 @@ class TaskmarketRewardEvidenceTests(unittest.IsolatedAsyncioTestCase):
         amount = 1_234_567
         api_fetcher, rpc_fetcher, _ = make_environment(
             task={"reward": str(amount)},
-            receipt={"logs": [task_created_log(reward=amount)]},
+            receipt={"logs": [task_created_log(reward=amount), escrow_funded_log(amount=amount)]},
             rpc_results={"eth_call_task": task_record(reward=amount)},
         )
         result = await verify_taskmarket_reward_evidence(
@@ -294,12 +305,12 @@ class TaskmarketRewardEvidenceTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_task_created_event_must_match_task_requester_reward_expiry_and_mode(self):
         cases = (
-            {"receipt": {"logs": [task_created_log(reward=REWARD + 1)]}},
-            {"receipt": {"logs": [task_created_log(requester="0x" + "55" * 20)]}},
-            {"receipt": {"logs": [task_created_log(expiry=EXPIRY + 1)]}},
-            {"receipt": {"logs": [task_created_log(mode="0x12345678")]}},
+            {"receipt": {"logs": [task_created_log(reward=REWARD + 1), escrow_funded_log()]}},
+            {"receipt": {"logs": [task_created_log(requester="0x" + "55" * 20), escrow_funded_log()]}},
+            {"receipt": {"logs": [task_created_log(expiry=EXPIRY + 1), escrow_funded_log()]}},
+            {"receipt": {"logs": [task_created_log(mode="0x12345678"), escrow_funded_log()]}},
             {"receipt": {"logs": []}},
-            {"receipt": {"logs": [task_created_log(), task_created_log()]}},
+            {"receipt": {"logs": [task_created_log(), task_created_log(), escrow_funded_log()]}},
         )
         for case in cases:
             result, _ = await self.verify(**case)
@@ -308,7 +319,7 @@ class TaskmarketRewardEvidenceTests(unittest.IsolatedAsyncioTestCase):
     async def test_event_from_untrusted_contract_is_rejected(self):
         log = task_created_log()
         log["address"] = "0x" + "99" * 20
-        result, _ = await self.verify(receipt={"logs": [log]})
+        result, _ = await self.verify(receipt={"logs": [log, escrow_funded_log()]})
         self.assertEqual(result["reason"], "taskmarket_task_created_escrow_event_mismatch")
 
     async def test_current_onchain_task_record_must_match_and_remain_open(self):
@@ -392,7 +403,7 @@ class TaskmarketRewardEvidenceTests(unittest.IsolatedAsyncioTestCase):
         stake_bps = 250
         api_fetcher, rpc_fetcher, _ = make_environment(
             task={"stakeBps": stake_bps},
-            receipt={"logs": [task_created_log(stake_bps=stake_bps)]},
+            receipt={"logs": [task_created_log(stake_bps=stake_bps), escrow_funded_log()]},
             rpc_results={"eth_call_task": task_record(stake_bps=stake_bps)},
         )
         result = await verify_taskmarket_reward_evidence(
@@ -400,6 +411,26 @@ class TaskmarketRewardEvidenceTests(unittest.IsolatedAsyncioTestCase):
             verification_run_id="taskmarket-run-stake-bps", signing_key=KEY, now=NOW,
         )
         self.assertEqual(result["status"], "VERIFIED")
+
+
+
+    async def test_escrow_funded_event_must_book_exact_task_amount_and_requester(self):
+        cases = (
+            [task_created_log(), escrow_funded_log(amount=REWARD + 1)],
+            [task_created_log(), escrow_funded_log(payer="0x" + "55" * 20)],
+            [task_created_log(), escrow_funded_log(component=1)],
+            [task_created_log()],
+            [task_created_log(), escrow_funded_log(), escrow_funded_log()],
+        )
+        for logs in cases:
+            result, _ = await self.verify(receipt={"logs": logs})
+            self.assertEqual(result["reason"], "taskmarket_escrow_funded_event_mismatch")
+
+    async def test_escrow_funded_event_must_come_from_taskmarket_diamond(self):
+        log = escrow_funded_log()
+        log["address"] = "0x" + "99" * 20
+        result, _ = await self.verify(receipt={"logs": [task_created_log(), log]})
+        self.assertEqual(result["reason"], "taskmarket_escrow_funded_event_mismatch")
 
 
 
