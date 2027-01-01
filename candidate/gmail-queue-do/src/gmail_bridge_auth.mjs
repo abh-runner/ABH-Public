@@ -215,7 +215,7 @@ export async function verifyEnqueueRequest(request, {
   if (!request || typeof request !== "object" || Array.isArray(request)) fail("BRIDGE_ENQUEUE_INVALID");
   if (utf8(JSON.stringify(request)).byteLength > MAX_ENQUEUE_BYTES) fail("BRIDGE_ENQUEUE_TOO_LARGE");
   const keys = ["v", "type", "issuer", "audience", "clientId", "commandId", "idempotencyKey",
-    "fingerprint", "action", "payload", "issuedAtMs", "expiresAtMs", "signature"];
+    "action", "payload", "issuedAtMs", "expiresAtMs", "signature"];
   exactKeys(request, keys, "BRIDGE_ENQUEUE_FIELDS_INVALID");
   if (request.v !== VERSION || request.type !== "ENQUEUE" || request.issuer !== ENQUEUE_ISSUER ||
       request.audience !== ENQUEUE_AUDIENCE || request.clientId !== ENQUEUE_CLIENT_ID) {
@@ -223,10 +223,7 @@ export async function verifyEnqueueRequest(request, {
   }
   const { signature: supplied, ...unsigned } = request;
   await verifySignature(ENQUEUE_DOMAIN, unsigned, secret, supplied, cryptoImpl);
-  if (!validId(request.commandId) || !validId(request.idempotencyKey) ||
-      typeof request.fingerprint !== "string" || !/^[a-f0-9]{64}$/.test(request.fingerprint)) {
-    fail("BRIDGE_ENQUEUE_IDENTITY_INVALID");
-  }
+  if (!validId(request.commandId) || !validId(request.idempotencyKey)) fail("BRIDGE_ENQUEUE_IDENTITY_INVALID");
   if (!Number.isSafeInteger(request.issuedAtMs) || !Number.isSafeInteger(request.expiresAtMs) ||
       request.issuedAtMs > nowMs + MAX_FUTURE_SKEW_MS || request.expiresAtMs <= nowMs ||
       request.expiresAtMs <= request.issuedAtMs || request.expiresAtMs - request.issuedAtMs > MAX_TTL_MS) {
@@ -234,10 +231,14 @@ export async function verifyEnqueueRequest(request, {
   }
   if (!["PING", "READ_METADATA", "CREATE_DRAFT"].includes(request.action)) fail("BRIDGE_ENQUEUE_ACTION_NOT_ALLOWED");
   validateEnqueuePayload(request.action, request.payload);
+  const stableIdentity = { commandId: request.commandId, idempotencyKey: request.idempotencyKey,
+    action: request.action, payload: request.payload };
+  const digest = new Uint8Array(await cryptoImpl.subtle.digest("SHA-256", utf8(canonicalize(stableIdentity))));
+  const fingerprint = Array.from(digest, byte => byte.toString(16).padStart(2, "0")).join("");
   return Object.freeze({
     commandId: request.commandId,
     idempotencyKey: request.idempotencyKey,
-    fingerprint: request.fingerprint,
+    fingerprint,
     action: request.action,
     payload: request.payload,
     expiresAtMs: request.expiresAtMs,
