@@ -1,0 +1,1 @@
+Focused public regression fixture for the candidate pipeline data-classification propagation fix in private PR #512.
