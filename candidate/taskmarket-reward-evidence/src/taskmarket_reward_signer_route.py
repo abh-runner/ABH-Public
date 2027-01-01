@@ -10,7 +10,7 @@ import asyncio
 import hmac
 import json
 import uuid
-from http.server import HTTPRedirectHandler
+from urllib.request import HTTPRedirectHandler
 from typing import Any, Callable, Mapping
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
