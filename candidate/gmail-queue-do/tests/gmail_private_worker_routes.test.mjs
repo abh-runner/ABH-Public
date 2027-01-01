@@ -6,6 +6,7 @@ import {
   signEnqueueRequest,
   signPollRequest,
   verifyBatchResponse,
+  verifyEnqueueRequest,
 } from "../src/gmail_bridge_auth.mjs";
 
 const SECRET = "test-gmail-bridge-secret-at-least-32-bytes";
@@ -170,6 +171,34 @@ async function enqueueEnvelope(secret = SECRET, overrides = {}) {
     ...overrides,
   }, secret);
 }
+
+test("Python enqueue producer HMAC matches the shared cross-runtime golden vector", async () => {
+  const envelope = {
+    v: 1,
+    type: "ENQUEUE",
+    issuer: "abh-enqueue-producer",
+    audience: "abh-command-queue",
+    clientId: "abh-command-producer",
+    commandId: "c89698c34d143f237be3b78eda69e00b",
+    idempotencyKey: "gmail-draft-idempotency-0001",
+    action: "CREATE_DRAFT",
+    payload: {
+      to: "buyer@example.com",
+      subject: "Approved draft",
+      body: "Hello, this is a draft for owner review.",
+    },
+    issuedAtMs: 1_800_000_000_000,
+    expiresAtMs: 1_800_000_120_000,
+    signature: "CxuCXorE8wzIiE3uE2e5hxIJdCL9_ZZ2AKwrHYbDH6w",
+  };
+  const verified = await verifyEnqueueRequest(envelope, {
+    secret: "test-bridge-key-at-least-32-bytes-long",
+    nowMs: 1_800_000_000_000,
+  });
+  assert.equal(verified.commandId, envelope.commandId);
+  assert.equal(verified.action, "CREATE_DRAFT");
+  assert.match(verified.fingerprint, /^[a-f0-9]{64}$/);
+});
 
 test("private enqueue route authenticates and forwards a constrained idempotent draft command", async () => {
   const { env, calls } = configuration();
