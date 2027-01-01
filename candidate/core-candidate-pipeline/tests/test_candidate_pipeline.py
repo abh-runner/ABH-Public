@@ -125,6 +125,7 @@ class CandidatePipelineIntegrationTests(unittest.TestCase):
             "task_id": "improve-aabbccddeeff0011", "title": "Improve capability",
             "target_paths": ["src/capability.py"], "data_class": "public"})
         try:
+            self.assertEqual(candidate["data_class"], "public")
             tests = adapters["test"](candidate)
             review = adapters["review"](candidate, tests)
             self.assertTrue(tests["passed"])
@@ -240,6 +241,7 @@ class CandidatePipelineIntegrationTests(unittest.TestCase):
             {"base_commit": "invalid", "task_id": "valid"},
             {"base_commit": self.base, "task_id": "../unsafe"},
             {"base_commit": self.base, "task_id": "valid", "oversized": "x" * 65000},
+            {"base_commit": self.base, "task_id": "valid", "data_class": "secret"},
         ):
             with self.assertRaises(CandidatePipelineError):
                 pipeline.build(payload)
