@@ -5,8 +5,10 @@ from datetime import datetime, timedelta, timezone
 
 from evidence_attestation import verify_evidence_item
 from taskmarket_reward_evidence_verifier import (
-    API_ORIGIN, BASE_DIAMOND, BASE_PGTR_FORWARDER, BOUNTY_MODE,
-    GET_TASK_SELECTOR, MIN_CONFIRMATIONS, NETWORK, PUBLIC_TASK_LIST_URL, RPC_URL, TASK_CREATED_TOPIC,
+    API_ORIGIN, BASE_DIAMOND, BASE_PGTR_FORWARDER, BASE_USDC, BOUNTY_MODE,
+    DIAMOND_VERSION_SELECTOR, EXPECTED_DIAMOND_VERSION, GET_TASK_SELECTOR,
+    MIN_CONFIRMATIONS, NETWORK, PUBLIC_TASK_LIST_URL, RPC_URL, TASK_CREATED_TOPIC,
+    USDC_DECIMALS_SELECTOR,
     USDC_ASSET_ID, verify_taskmarket_reward_evidence,
 )
 
@@ -94,11 +96,14 @@ def make_environment(**changes):
     receipt.update(changes.pop("receipt", {}))
     rpc_results = {
         "eth_chainId": "0x2105",
-        "eth_getCode": "0x60006000",
+        "eth_getCode_diamond": "0x60006000",
+        "eth_getCode_usdc": "0x60006000",
+        "eth_call_diamond_version": word(EXPECTED_DIAMOND_VERSION),
+        "eth_call_usdc_decimals": word(6),
         "eth_getTransactionReceipt": receipt,
         "eth_blockNumber": hex(BLOCK_NUMBER + MIN_CONFIRMATIONS + 3),
         "eth_getBlockByNumber": {"hash": BLOCK_HASH},
-        "eth_call": task_record(),
+        "eth_call_task": task_record(),
     }
     rpc_results.update(changes.pop("rpc_results", {}))
     api_options = changes.pop("api_options", {})
@@ -136,7 +141,20 @@ def make_environment(**changes):
         if url != RPC_URL:
             raise AssertionError("unexpected RPC URL")
         method = request["method"]
-        result = rpc_results.get(method)
+        if method == "eth_getCode":
+            key = "eth_getCode_diamond" if request["params"][0].lower() == BASE_DIAMOND else "eth_getCode_usdc"
+        elif method == "eth_call":
+            target = request["params"][0]["to"].lower()
+            data = request["params"][0]["data"].lower()
+            if target == BASE_DIAMOND and data == DIAMOND_VERSION_SELECTOR:
+                key = "eth_call_diamond_version"
+            elif target == BASE_USDC and data == USDC_DECIMALS_SELECTOR:
+                key = "eth_call_usdc_decimals"
+            else:
+                key = "eth_call_task"
+        else:
+            key = method
+        result = rpc_results.get(key)
         if method == "eth_getBlockByNumber" and rpc_options.get("reorg"):
             result = {"hash": "0x" + "99" * 32}
         if method == "eth_getTransactionReceipt" and rpc_options.get("missing_receipt"):
@@ -182,8 +200,8 @@ class TaskmarketRewardEvidenceTests(unittest.IsolatedAsyncioTestCase):
             PUBLIC_TASK_LIST_URL, API_ORIGIN + "/api/tasks/" + TASK_ID,
         ])
         self.assertEqual([call[0] for call in calls if call[0] != "api"], [
-            "eth_chainId", "eth_getCode", "eth_getTransactionReceipt",
-            "eth_blockNumber", "eth_getBlockByNumber", "eth_call",
+            "eth_chainId", "eth_getCode", "eth_call", "eth_getCode", "eth_call",
+            "eth_getTransactionReceipt", "eth_blockNumber", "eth_getBlockByNumber", "eth_call",
         ])
 
     async def test_base_unit_amount_is_converted_without_precision_loss(self):
@@ -191,7 +209,7 @@ class TaskmarketRewardEvidenceTests(unittest.IsolatedAsyncioTestCase):
         api_fetcher, rpc_fetcher, _ = make_environment(
             task={"reward": str(amount)},
             receipt={"logs": [task_created_log(reward=amount)]},
-            rpc_results={"eth_call": task_record(reward=amount)},
+            rpc_results={"eth_call_task": task_record(reward=amount)},
         )
         result = await verify_taskmarket_reward_evidence(
             api_fetcher, rpc_fetcher, canonical_task_id=TASK_ID,
@@ -241,8 +259,16 @@ class TaskmarketRewardEvidenceTests(unittest.IsolatedAsyncioTestCase):
     async def test_wrong_chain_and_missing_contract_code_hold(self):
         result, _ = await self.verify(rpc_results={"eth_chainId": "0x1"})
         self.assertEqual(result["reason"], "taskmarket_rpc_wrong_chain")
-        result, _ = await self.verify(rpc_results={"eth_getCode": "0x"})
+        result, _ = await self.verify(rpc_results={"eth_getCode_diamond": "0x"})
         self.assertEqual(result["reason"], "taskmarket_base_diamond_code_missing")
+        result, _ = await self.verify(rpc_results={"eth_getCode_usdc": "0x"})
+        self.assertEqual(result["reason"], "taskmarket_base_usdc_code_missing")
+
+    async def test_diamond_revision_and_usdc_decimals_are_pinned(self):
+        result, _ = await self.verify(rpc_results={"eth_call_diamond_version": word(34)})
+        self.assertEqual(result["reason"], "taskmarket_base_diamond_version_not_approved")
+        result, _ = await self.verify(rpc_results={"eth_call_usdc_decimals": word(18)})
+        self.assertEqual(result["reason"], "taskmarket_base_usdc_decimals_mismatch")
 
     async def test_failed_receipt_or_wrong_forwarder_holds(self):
         result, _ = await self.verify(receipt={"status": "0x0"})
@@ -288,11 +314,11 @@ class TaskmarketRewardEvidenceTests(unittest.IsolatedAsyncioTestCase):
             task_record(stake_required=1),
             task_record(mode="0x12345678"),
         ):
-            result, _ = await self.verify(rpc_results={"eth_call": state})
+            result, _ = await self.verify(rpc_results={"eth_call_task": state})
             self.assertEqual(result["reason"], "taskmarket_onchain_task_state_or_terms_mismatch")
 
     async def test_bad_onchain_abi_response_holds(self):
-        result, _ = await self.verify(rpc_results={"eth_call": "0x1234"})
+        result, _ = await self.verify(rpc_results={"eth_call_task": "0x1234"})
         self.assertEqual(result["reason"], "taskmarket_onchain_task_record_invalid")
 
     async def test_api_and_rpc_redirects_or_http_errors_hold(self):
