@@ -4,6 +4,7 @@ import unittest
 from datetime import datetime, timedelta, timezone
 
 from evidence_attestation import verify_evidence_item
+from autonomous_bounty_hunter.reward_evidence import RewardEvidenceEnvelope
 from taskmarket_reward_evidence_verifier import (
     API_ORIGIN, BASE_DIAMOND, BASE_PGTR_FORWARDER, BASE_USDC, BOUNTY_MODE,
     DIAMOND_VERSION_SELECTOR, EXPECTED_DIAMOND_VERSION, GET_TASK_SELECTOR,
@@ -186,6 +187,11 @@ class TaskmarketRewardEvidenceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["status"], "VERIFIED")
         item = result["evidence_item"]
         self.assertTrue(verify_evidence_item(item, KEY))
+        envelope = RewardEvidenceEnvelope.from_signed_item(
+            item, attestation_key=KEY, now=NOW,
+            expected_platform_id="taskmarket", expected_task_id=TASK_ID,
+        )
+        self.assertEqual(envelope.to_signed_item(), item)
         self.assertEqual(item["platform_id"], "taskmarket")
         self.assertEqual(item["canonical_task_id"], TASK_ID)
         self.assertEqual(item["task_state"], "open")
