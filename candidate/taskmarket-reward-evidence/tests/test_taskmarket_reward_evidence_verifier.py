@@ -98,8 +98,8 @@ def make_environment(**changes):
         "eth_chainId": "0x2105",
         "eth_getCode_diamond": "0x60006000",
         "eth_getCode_usdc": "0x60006000",
-        "eth_call_diamond_version": word(EXPECTED_DIAMOND_VERSION),
-        "eth_call_usdc_decimals": word(6),
+        "eth_call_diamond_version": "0x" + word(EXPECTED_DIAMOND_VERSION),
+        "eth_call_usdc_decimals": "0x" + word(6),
         "eth_getTransactionReceipt": receipt,
         "eth_blockNumber": hex(BLOCK_NUMBER + MIN_CONFIRMATIONS + 3),
         "eth_getBlockByNumber": {"hash": BLOCK_HASH},
@@ -265,9 +265,9 @@ class TaskmarketRewardEvidenceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["reason"], "taskmarket_base_usdc_code_missing")
 
     async def test_diamond_revision_and_usdc_decimals_are_pinned(self):
-        result, _ = await self.verify(rpc_results={"eth_call_diamond_version": word(34)})
+        result, _ = await self.verify(rpc_results={"eth_call_diamond_version": "0x" + word(34)})
         self.assertEqual(result["reason"], "taskmarket_base_diamond_version_not_approved")
-        result, _ = await self.verify(rpc_results={"eth_call_usdc_decimals": word(18)})
+        result, _ = await self.verify(rpc_results={"eth_call_usdc_decimals": "0x" + word(18)})
         self.assertEqual(result["reason"], "taskmarket_base_usdc_decimals_mismatch")
 
     async def test_failed_receipt_or_wrong_forwarder_holds(self):
