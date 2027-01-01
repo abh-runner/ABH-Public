@@ -1,0 +1,154 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import worker from "../src/worker.mjs";
+import {
+  signAcknowledgement,
+  signPollRequest,
+  verifyBatchResponse,
+} from "../src/gmail_bridge_auth.mjs";
+
+const SECRET = "test-gmail-bridge-secret-at-least-32-bytes";
+
+function configuration(overrides = {}) {
+  const calls = [];
+  const queueStub = {
+    async fetch(input, init) {
+      const url = new URL(input);
+      const body = JSON.parse(init.body);
+      calls.push({ path: url.pathname, body });
+      if (url.pathname === "/internal/replay/claim") return Response.json({ claimed: true });
+      if (url.pathname === "/internal/claim") {
+        return Response.json([{
+          commandId: "command_000000000001",
+          action: "PING",
+          payload: { purpose: "protocol-test" },
+          attempt: 1,
+          leaseId: "lease_000000000001",
+          leaseExpiresAtMs: Date.now() + 60_000,
+        }]);
+      }
+      if (url.pathname === "/internal/ack") return Response.json({ kind: "accepted", commandId: body.commandId });
+      return Response.json({ error: "QUEUE_NOT_FOUND" }, { status: 404 });
+    },
+  };
+  const namespace = {
+    idFromName(name) { return name; },
+    get(id) {
+      assert.equal(id, "project-gmail-bridge");
+      return queueStub;
+    },
+  };
+  return {
+    calls,
+    env: {
+      GMAIL_BRIDGE_SECRET: SECRET,
+      GMAIL_COMMAND_QUEUE: namespace,
+      ...overrides,
+    },
+  };
+}
+
+async function pollRequest(secret = SECRET) {
+  const now = Date.now();
+  return signPollRequest({
+    requestId: "request_000000000001",
+    nonce: "nonce_000000000001",
+    issuedAtMs: now,
+    expiresAtMs: now + 60_000,
+  }, secret);
+}
+
+test("private poll route verifies HMAC, claims replay key and returns a signed queue batch", async () => {
+  const { env, calls } = configuration();
+  const poll = await pollRequest();
+  const response = await worker.fetch(new Request("https://adapter.example.workers.dev/internal/bridge/poll", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(poll),
+  }), env);
+  assert.equal(response.status, 200);
+  const batch = await response.json();
+  const verified = await verifyBatchResponse(batch, {
+    secret: SECRET,
+    expectedRequestId: poll.requestId,
+  });
+  assert.equal(verified.commands.length, 1);
+  assert.equal(verified.commands[0].action, "PING");
+  assert.deepEqual(calls.map(call => call.path), ["/internal/replay/claim", "/internal/claim"]);
+});
+
+test("private poll route rejects an invalid signature before touching the queue", async () => {
+  const { env, calls } = configuration();
+  const poll = await pollRequest("different-test-secret-at-least-32-bytes");
+  const response = await worker.fetch(new Request("https://adapter.example.workers.dev/internal/bridge/poll", {
+    method: "POST",
+    body: JSON.stringify(poll),
+  }), env);
+  assert.equal(response.status, 401);
+  assert.deepEqual(calls, []);
+});
+
+test("private acknowledgement route verifies HMAC and persists an idempotent ACK", async () => {
+  const { env, calls } = configuration();
+  const ack = await signAcknowledgement({
+    ackId: "ack_00000000000001",
+    commandId: "command_000000000001",
+    leaseId: "lease_000000000001",
+    clientId: "project-gmail-bridge",
+    status: "completed",
+    issuedAtMs: Date.now(),
+    result: { outcome: "fixture-completed" },
+  }, SECRET);
+  const response = await worker.fetch(new Request("https://adapter.example.workers.dev/internal/bridge/ack", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(ack),
+  }), env);
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), {
+    kind: "accepted",
+    commandId: "command_000000000001",
+    status: "completed",
+  });
+  assert.deepEqual(calls.map(call => call.path), ["/internal/ack"]);
+  assert.equal(calls[0].body.status, "completed");
+});
+
+test("private bridge routes fail closed when the secret or queue binding is absent", async () => {
+  const missingSecret = await worker.fetch(new Request("https://adapter.example.workers.dev/internal/bridge/poll", {
+    method: "POST", body: "{}",
+  }), { GMAIL_COMMAND_QUEUE: configuration().env.GMAIL_COMMAND_QUEUE });
+  assert.equal(missingSecret.status, 503);
+
+  const missingQueue = await worker.fetch(new Request("https://adapter.example.workers.dev/internal/bridge/poll", {
+    method: "POST", body: "{}",
+  }), { GMAIL_BRIDGE_SECRET: SECRET });
+  assert.equal(missingQueue.status, 503);
+});
+
+test("private bridge routes enforce POST and bounded JSON requests", async () => {
+  const { env } = configuration();
+  const wrongMethod = await worker.fetch(new Request("https://adapter.example.workers.dev/internal/bridge/poll"), env);
+  assert.equal(wrongMethod.status, 405);
+
+  const tooLarge = await worker.fetch(new Request("https://adapter.example.workers.dev/internal/bridge/poll", {
+    method: "POST",
+    body: " ".repeat(24 * 1024 + 1),
+  }), env);
+  assert.equal(tooLarge.status, 413);
+
+  const malformed = await worker.fetch(new Request("https://adapter.example.workers.dev/internal/bridge/poll", {
+    method: "POST",
+    body: "{",
+  }), env);
+  assert.equal(malformed.status, 400);
+});
+
+test("unknown paths remain unavailable", async () => {
+  const { env } = configuration();
+  const response = await worker.fetch(new Request("https://adapter.example.workers.dev/internal/bridge/send", {
+    method: "POST",
+    body: "{}",
+  }), env);
+  assert.equal(response.status, 404);
+});
