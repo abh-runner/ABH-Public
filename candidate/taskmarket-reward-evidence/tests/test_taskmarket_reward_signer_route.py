@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock
 from taskmarket_reward_signer_route import (
     MAX_BASE_RPC_RESPONSE_BYTES,
     base_rpc_fetcher,
+    handle_taskmarket_reward_http_request,
     handle_taskmarket_reward_request,
 )
 from taskmarket_reward_evidence_verifier import RPC_URL
@@ -200,6 +201,42 @@ class TaskmarketSignerRouteTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(status, 400)
         self.assertEqual(body["error"], "invalid_taskmarket_verification_payload")
+
+
+    async def test_http_wrapper_rejects_empty_and_oversized_bodies_before_verification(self):
+        verifier = AsyncMock()
+        for body in (b"", b"x" * 4097):
+            status, response = await handle_taskmarket_reward_http_request(
+                body, authorization=f"Bearer {TOKEN}", environment=self.environment,
+                api_fetcher=AsyncMock(), verifier=verifier,
+            )
+            self.assertEqual(status, 413)
+            self.assertEqual(response["error"], "invalid_body_size")
+        verifier.assert_not_awaited()
+
+    async def test_http_wrapper_rejects_invalid_json(self):
+        for body in (b"{", b"\xff"):
+            status, response = await handle_taskmarket_reward_http_request(
+                body, authorization=f"Bearer {TOKEN}", environment=self.environment,
+                api_fetcher=AsyncMock(), verifier=AsyncMock(),
+            )
+            self.assertEqual(status, 400)
+            self.assertEqual(response["error"], "invalid_taskmarket_verification_payload")
+
+    async def test_http_wrapper_parses_and_delegates_valid_task_id_body(self):
+        verifier = AsyncMock(return_value={
+            "status": "HOLD", "reason": "taskmarket_rpc_wrong_chain", "evidence_item": None,
+        })
+        status, response = await handle_taskmarket_reward_http_request(
+            json.dumps({"canonical_task_id": TASK_ID}).encode(),
+            authorization=f"Bearer {TOKEN}", environment=self.environment,
+            api_fetcher=AsyncMock(), verifier=verifier,
+        )
+        self.assertEqual(status, 422)
+        self.assertEqual(response["reason"], "taskmarket_rpc_wrong_chain")
+        self.assertFalse(response["payouts_enabled"])
+        verifier.assert_awaited_once()
+
 
 
 if __name__ == "__main__":

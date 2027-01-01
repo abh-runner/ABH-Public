@@ -170,3 +170,29 @@ async def handle_taskmarket_reward_request(
         return 400, {"error": "invalid_taskmarket_verification_payload"}
     except Exception:
         return 502, {"error": "taskmarket_reward_verification_failed"}
+
+async def handle_taskmarket_reward_http_request(
+    body: bytes,
+    *,
+    authorization: str,
+    environment: Mapping[str, str],
+    api_fetcher: Callable[..., Any],
+    rpc_fetcher: Callable[..., Any] = base_rpc_fetcher,
+    verifier: Callable[..., Any] = verify_taskmarket_reward_evidence,
+) -> tuple[int, dict[str, Any]]:
+    """Parse a bounded HTTP body and delegate to the protected task-ID-only route."""
+    if not isinstance(body, bytes) or not 0 < len(body) <= 4096:
+        return 413, {"error": "invalid_body_size"}
+    try:
+        payload = json.loads(body)
+    except (ValueError, UnicodeDecodeError):
+        return 400, {"error": "invalid_taskmarket_verification_payload"}
+    return await handle_taskmarket_reward_request(
+        payload,
+        authorization=authorization,
+        environment=environment,
+        api_fetcher=api_fetcher,
+        rpc_fetcher=rpc_fetcher,
+        verifier=verifier,
+    )
+
