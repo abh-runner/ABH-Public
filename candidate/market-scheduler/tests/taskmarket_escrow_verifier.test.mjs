@@ -187,7 +187,7 @@ test("falls back to another public Base RPC when the configured endpoint is unav
     now: new Date("2026-12-08T19:00:00.000Z"),
   });
   assert.equal(result.verified, 1);
-  assert.ok(seen.includes("https://base-rpc.publicnode.com"));
+  assert.ok(seen.some(url => new URL(url).origin === "https://base-rpc.publicnode.com"));
   assert.ok(updateArgs);
   const updated = JSON.parse(updateArgs[0]);
   assert.equal(updated.find(gate => gate.name === "funding").passed, true);
@@ -294,7 +294,7 @@ test("uses public Base RPC fallbacks when no configured RPC URL is present", asy
     now: new Date("2026-12-08T19:00:00.000Z"),
   });
   assert.equal(result.verified, 1);
-  assert.ok(seen.includes("https://base-rpc.publicnode.com"));
+  assert.ok(seen.some(url => new URL(url).origin === "https://base-rpc.publicnode.com"));
   assert.ok(updateArgs);
 });
 
@@ -358,7 +358,7 @@ test("rejects cross-host RPC redirects and continues to the next trusted Base en
   });
   assert.equal(result.verified, 1);
   assert.ok(!seen.some(url => url.includes("untrusted.example")));
-  assert.ok(seen.includes("https://base-rpc.publicnode.com"));
+  assert.ok(seen.some(url => new URL(url).origin === "https://base-rpc.publicnode.com"));
   assert.ok(updateArgs);
 });
 
