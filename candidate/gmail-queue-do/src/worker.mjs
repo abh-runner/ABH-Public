@@ -207,17 +207,18 @@ async function handleBridge(request, env, operation) {
       queueStub,
       secret: env.GMAIL_BRIDGE_SECRET,
     });
-    const result = operation === "poll"
-      ? await service.handlePoll(body)
-      : await service.handleAcknowledgement(body);
+    const result = operation === "poll" ? await service.handlePoll(body)
+      : operation === "ack" ? await service.handleAcknowledgement(body)
+      : await service.handleEnqueue(body);
     return jsonResponse(result, 200);
   } catch (error) {
-    const code = typeof error?.code === "string" && /^BRIDGE_[A-Z0-9_]+$/.test(error.code)
-      ? error.code : "BRIDGE_REQUEST_FAILED";
+    const rawCode = typeof error?.code === "string" ? error.code : "";
+    const code = rawCode === "QUEUE_IDEMPOTENCY_CONFLICT" ? "BRIDGE_IDEMPOTENCY_CONFLICT"
+      : /^BRIDGE_[A-Z0-9_]+$/.test(rawCode) ? rawCode : "BRIDGE_REQUEST_FAILED";
     const status = code === "BRIDGE_REQUEST_TOO_LARGE" ? 413
       : code === "BRIDGE_QUEUE_UNAVAILABLE" || code === "BRIDGE_SECRET_INVALID" ? 503
       : code === "BRIDGE_ACK_STALE_LEASE" || code === "BRIDGE_ACK_CONFLICT" ? 409
-      : code === "BRIDGE_REPLAY_DETECTED" ? 409
+      : code === "BRIDGE_REPLAY_DETECTED" || code === "BRIDGE_IDEMPOTENCY_CONFLICT" ? 409
       : code === "BRIDGE_SIGNATURE_INVALID" || code === "BRIDGE_POLL_PEER_INVALID" ? 401
       : 400;
     return jsonResponse({ error: code }, status);
@@ -232,6 +233,7 @@ export default {
     }
     if (url.pathname === "/internal/bridge/poll") return handleBridge(request, env, "poll");
     if (url.pathname === "/internal/bridge/ack") return handleBridge(request, env, "ack");
+    if (url.pathname === "/internal/bridge/enqueue") return handleBridge(request, env, "enqueue");
     return response("Not found", 404);
   },
 };

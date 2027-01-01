@@ -3,6 +3,7 @@ import { test } from "vitest";
 import worker from "../src/worker.mjs";
 import {
   signAcknowledgement,
+  signEnqueueRequest,
   signPollRequest,
   verifyBatchResponse,
 } from "../src/gmail_bridge_auth.mjs";
@@ -11,6 +12,7 @@ const SECRET = "test-gmail-bridge-secret-at-least-32-bytes";
 
 function configuration(overrides = {}) {
   const calls = [];
+  const enqueueRecords = new Map();
   const queueStub = {
     async fetch(input, init) {
       const url = new URL(input);
@@ -28,6 +30,17 @@ function configuration(overrides = {}) {
         }]);
       }
       if (url.pathname === "/internal/ack") return Response.json({ kind: "accepted", commandId: body.commandId });
+      if (url.pathname === "/internal/enqueue") {
+        const prior = enqueueRecords.get(body.idempotencyKey);
+        if (prior) {
+          if (prior.fingerprint !== body.fingerprint) {
+            return Response.json({ error: "QUEUE_IDEMPOTENCY_CONFLICT" }, { status: 409 });
+          }
+          return Response.json({ kind: "duplicate", commandId: prior.commandId });
+        }
+        enqueueRecords.set(body.idempotencyKey, { commandId: body.commandId, fingerprint: body.fingerprint });
+        return Response.json({ kind: "accepted", commandId: body.commandId });
+      }
       return Response.json({ error: "QUEUE_NOT_FOUND" }, { status: 404 });
     },
   };
@@ -40,6 +53,7 @@ function configuration(overrides = {}) {
   };
   return {
     calls,
+    enqueueRecords,
     env: {
       GMAIL_BRIDGE_SECRET: SECRET,
       GMAIL_COMMAND_QUEUE: namespace,
@@ -142,6 +156,112 @@ test("private bridge routes enforce POST and bounded JSON requests", async () =>
     body: "{",
   }), env);
   assert.equal(malformed.status, 400);
+});
+
+async function enqueueEnvelope(secret = SECRET, overrides = {}) {
+  const now = Date.now();
+  return signEnqueueRequest({
+    commandId: "command_000000000002",
+    idempotencyKey: "idem_000000000000001",
+    action: "CREATE_DRAFT",
+    payload: { to: "buyer@example.com", subject: "ABH draft test", body: "Draft only." },
+    issuedAtMs: now,
+    expiresAtMs: now + 60_000,
+    ...overrides,
+  }, secret);
+}
+
+test("private enqueue route authenticates and forwards a constrained idempotent draft command", async () => {
+  const { env, calls } = configuration();
+  const envelope = await enqueueEnvelope();
+  const response = await worker.fetch(new Request("https://adapter.example.workers.dev/internal/bridge/enqueue", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(envelope),
+  }), env);
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), {
+    kind: "accepted",
+    commandId: "command_000000000002",
+  });
+  assert.deepEqual(calls.map(call => call.path), ["/internal/enqueue"]);
+  assert.equal(calls[0].body.idempotencyKey, "idem_000000000000001");
+  assert.match(calls[0].body.fingerprint, /^[a-f0-9]{64}$/);
+  assert.equal(calls[0].body.action, "CREATE_DRAFT");
+});
+
+test("private enqueue route treats a timestamp-refreshed retry as an idempotent duplicate", async () => {
+  const { env, calls, enqueueRecords } = configuration();
+  const first = await enqueueEnvelope();
+  const firstResponse = await worker.fetch(new Request("https://adapter.example.workers.dev/internal/bridge/enqueue", {
+    method: "POST", body: JSON.stringify(first),
+  }), env);
+  assert.equal(firstResponse.status, 200);
+  assert.equal((await firstResponse.json()).kind, "accepted");
+
+  const retryNow = Date.now() + 1000;
+  const retry = await enqueueEnvelope(SECRET, {
+    issuedAtMs: retryNow,
+    expiresAtMs: retryNow + 60_000,
+  });
+  const retryResponse = await worker.fetch(new Request("https://adapter.example.workers.dev/internal/bridge/enqueue", {
+    method: "POST", body: JSON.stringify(retry),
+  }), env);
+  assert.equal(retryResponse.status, 200);
+  assert.equal((await retryResponse.json()).kind, "duplicate");
+  assert.equal(enqueueRecords.size, 1);
+  assert.equal(calls[0].body.fingerprint, calls[1].body.fingerprint);
+});
+
+test("private enqueue route returns 409 when an idempotency key is reused with changed content", async () => {
+  const { env, calls } = configuration();
+  const first = await enqueueEnvelope();
+  const firstResponse = await worker.fetch(new Request("https://adapter.example.workers.dev/internal/bridge/enqueue", {
+    method: "POST", body: JSON.stringify(first),
+  }), env);
+  assert.equal(firstResponse.status, 200);
+
+  const changed = await enqueueEnvelope(SECRET, {
+    payload: { to: "buyer@example.com", subject: "Changed draft", body: "Different body." },
+  });
+  const conflict = await worker.fetch(new Request("https://adapter.example.workers.dev/internal/bridge/enqueue", {
+    method: "POST", body: JSON.stringify(changed),
+  }), env);
+  assert.equal(conflict.status, 409);
+  assert.deepEqual(await conflict.json(), { error: "BRIDGE_IDEMPOTENCY_CONFLICT" });
+  assert.equal(calls.length, 2);
+});
+
+test("private enqueue route rejects an invalid signature before touching the queue", async () => {
+  const { env, calls } = configuration();
+  const envelope = await enqueueEnvelope("different-enqueue-secret-at-least-32-bytes");
+  const response = await worker.fetch(new Request("https://adapter.example.workers.dev/internal/bridge/enqueue", {
+    method: "POST",
+    body: JSON.stringify(envelope),
+  }), env);
+  assert.equal(response.status, 401);
+  assert.deepEqual(calls, []);
+});
+
+test("private enqueue route rejects unapproved draft fields and unsupported actions", async () => {
+  const { env, calls } = configuration();
+  const invalidDraft = await enqueueEnvelope(SECRET, {
+    payload: { to: "buyer@example.com", subject: "Draft", body: "Body", bcc: "other@example.com" },
+  });
+  const badDraftResponse = await worker.fetch(new Request("https://adapter.example.workers.dev/internal/bridge/enqueue", {
+    method: "POST", body: JSON.stringify(invalidDraft),
+  }), env);
+  assert.equal(badDraftResponse.status, 400);
+
+  const unsupported = await enqueueEnvelope(SECRET, {
+    action: "SEND",
+    payload: { to: "buyer@example.com", subject: "Do not send", body: "No send." },
+  });
+  const badActionResponse = await worker.fetch(new Request("https://adapter.example.workers.dev/internal/bridge/enqueue", {
+    method: "POST", body: JSON.stringify(unsupported),
+  }), env);
+  assert.equal(badActionResponse.status, 400);
+  assert.deepEqual(calls, []);
 });
 
 test("unknown paths remain unavailable", async () => {
