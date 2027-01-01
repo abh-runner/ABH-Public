@@ -24,6 +24,15 @@ class WebSessionProviderError(RuntimeError):
     """Sanitized failure from an interactive AI web-session bridge."""
 
 
+class ClassifiedPatch(str):
+    """Patch text tagged with the data class actually used to build its prompt."""
+
+    def __new__(cls, text: str, data_class: str) -> "ClassifiedPatch":
+        patch = super().__new__(cls, text)
+        patch.data_class = data_class
+        return patch
+
+
 def invoke_web_session_provider(
     *,
     provider: str,
@@ -34,7 +43,7 @@ def invoke_web_session_provider(
     owner_approved: bool,
     free_usage_confirmed: bool,
     provider_terms_authorized: bool = False,
-    data_class: str = "public",
+    data_class: str | None = None,
     invoke_session: Callable[[str, str], Mapping[str, Any]] | None,
 ) -> dict[str, Any]:
     """Call an injected UI-session connector only after strict local checks.
@@ -101,8 +110,9 @@ def make_candidate_patch_provider(
 ) -> Callable[[Mapping[str, Any]], str]:
     """Create a candidate-patch callback for CandidateSandboxPipeline.
 
-    Owner/session/free-tier facts are checked for each task, not cached. Only
-    public task descriptions may be sent. The returned text must look like a
+    Owner/session/free-tier facts are checked for each task, not cached. Every
+    prompt must be explicitly classified as public or owner-approved repo code.
+    The returned text must look like a
     unified diff; the downstream candidate builder independently validates it.
     """
     def provide(payload: Mapping[str, Any]) -> str:
@@ -119,7 +129,7 @@ def make_candidate_patch_provider(
         if not isinstance(repair_feedback, str) or len(repair_feedback) > 4000:
             raise WebSessionProviderError("candidate_repair_feedback_invalid")
         context = ""
-        data_class = "public"
+        data_class = payload.get("data_class")
         if context_reader is not None:
             try:
                 context = context_reader(payload)
@@ -129,6 +139,8 @@ def make_candidate_patch_provider(
                 raise WebSessionProviderError("repository_context_invalid_or_too_large")
             if context.strip():
                 data_class = "owner_approved_repo_code"
+        if data_class not in {"public", "owner_approved_repo_code"}:
+            raise WebSessionProviderError("candidate_data_classification_required")
         prompt = (
             "Generate a minimal unified diff only. Do not execute commands, "
             "request secrets, alter deployment configuration, or add external actions.\n"
@@ -149,7 +161,7 @@ def make_candidate_patch_provider(
         patch = result["text"].strip() + "\n"
         if not (patch.startswith("diff --git ") or patch.startswith("--- ")) or "\n+++ " not in patch or "\n@@ " not in patch:
             raise WebSessionProviderError("provider_output_not_unified_diff")
-        return patch
+        return ClassifiedPatch(patch, data_class)
     return provide
 
 
@@ -186,6 +198,9 @@ def make_independent_review_provider(
             raise WebSessionProviderError("review_candidate_binding_invalid")
         if test_result.get("candidate_commit") != commit or test_result.get("diff_sha256") != diff_hash or test_result.get("passed") is not True:
             raise WebSessionProviderError("review_requires_matching_passed_tests")
+        data_class = candidate.get("data_class")
+        if data_class not in {"public", "owner_approved_repo_code"}:
+            raise WebSessionProviderError("review_data_classification_required")
         if not callable(read_candidate_diff):
             raise WebSessionProviderError("review_diff_reader_unavailable")
         try:
@@ -209,7 +224,7 @@ def make_independent_review_provider(
             task_id="review-" + commit[:16], session_ready=session_ready(),
             owner_approved=owner_approved(), free_usage_confirmed=free_usage_confirmed(),
             provider_terms_authorized=provider_terms_authorized(),
-            data_class="public", invoke_session=invoke_session,
+            data_class=data_class, invoke_session=invoke_session,
         )
         try:
             parsed = json.loads(result["text"])
