@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 from evidence_attestation import verify_evidence_item
 from taskmarket_reward_evidence_verifier import (
     API_ORIGIN, BASE_DIAMOND, BASE_PGTR_FORWARDER, BOUNTY_MODE,
-    GET_TASK_SELECTOR, MIN_CONFIRMATIONS, NETWORK, RPC_URL, TASK_CREATED_TOPIC,
+    GET_TASK_SELECTOR, MIN_CONFIRMATIONS, NETWORK, PUBLIC_TASK_LIST_URL, RPC_URL, TASK_CREATED_TOPIC,
     USDC_ASSET_ID, verify_taskmarket_reward_evidence,
 )
 
@@ -47,10 +47,10 @@ def task_record(*, status=0, reward=REWARD, expiry=EXPIRY, requester=REQUESTER,
 
 
 def task_created_log(*, task_id=TASK_ID, requester=REQUESTER, reward=REWARD,
-                     expiry=EXPIRY, mode=BOUNTY_MODE):
+                     expiry=EXPIRY, mode=BOUNTY_MODE, stake_bps=0):
     requester_topic = "0x" + ("0" * 24) + requester[2:].lower()
     mode_topic = mode + ("0" * 56)
-    data = "0x" + word(reward) + word(expiry) + word(0) + word(0)
+    data = "0x" + word(reward) + word(expiry) + word(0) + word(stake_bps)
     return {
         "address": BASE_DIAMOND,
         "topics": [TASK_CREATED_TOPIC, task_id, requester_topic, mode_topic],
@@ -79,6 +79,8 @@ def make_environment(**changes):
         "status": "open",
         "mode": "bounty",
         "stakeRequired": False,
+        "stakeBps": 0,
+        "pendingActions": [{"role": "worker", "action": "submit"}],
     }
     task.update(changes.pop("task", {}))
     receipt = {
@@ -101,6 +103,12 @@ def make_environment(**changes):
     rpc_results.update(changes.pop("rpc_results", {}))
     api_options = changes.pop("api_options", {})
     rpc_options = changes.pop("rpc_options", {})
+    list_task = {key: value for key, value in task.items() if key != "pendingActions"}
+    list_payload = api_options.get("list_payload", {
+        "tasks": api_options.get("list_tasks", [list_task]),
+        "hasMore": False,
+        "nextCursor": None,
+    })
     if changes:
         raise AssertionError(f"unknown environment changes: {sorted(changes)}")
 
@@ -110,8 +118,12 @@ def make_environment(**changes):
         calls.append(("api", url))
         if api_options.get("raise"):
             raise OSError("offline")
+        if url == PUBLIC_TASK_LIST_URL:
+            body = list_payload
+        else:
+            body = task if not api_options.get("raw_body") else api_options["raw_body"]
         return FakeResponse(
-            task if not api_options.get("raw_body") else api_options["raw_body"],
+            body,
             url=api_options.get("url", url),
             status=api_options.get("status", 200),
             redirected=api_options.get("redirected", False),
@@ -166,6 +178,9 @@ class TaskmarketRewardEvidenceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(item["asset_id"], USDC_ASSET_ID)
         self.assertEqual(item["network"], NETWORK)
         self.assertEqual(len(item["source_sha256"]), 64)
+        self.assertEqual([call[1] for call in calls if call[0] == "api"], [
+            PUBLIC_TASK_LIST_URL, API_ORIGIN + "/api/tasks/" + TASK_ID,
+        ])
         self.assertEqual([call[0] for call in calls if call[0] != "api"], [
             "eth_chainId", "eth_getCode", "eth_getTransactionReceipt",
             "eth_blockNumber", "eth_getBlockByNumber", "eth_call",
@@ -315,6 +330,37 @@ class TaskmarketRewardEvidenceTests(unittest.IsolatedAsyncioTestCase):
                 verification_run_id="taskmarket-run", signing_key=KEY,
                 now=datetime(2027, 1, 1),
             )
+
+
+    async def test_task_must_be_publicly_listed_and_worker_submit_must_be_available(self):
+        result, _ = await self.verify(api_options={"list_tasks": []})
+        self.assertEqual(result["reason"], "taskmarket_task_not_in_public_open_listing")
+        result, _ = await self.verify(task={"pendingActions": []})
+        self.assertEqual(result["reason"], "taskmarket_worker_submit_action_not_available")
+        result, _ = await self.verify(api_options={"list_tasks": [{"id": "0x" + "aa" * 32}]})
+        self.assertEqual(result["reason"], "taskmarket_task_not_in_public_open_listing")
+
+    async def test_public_listing_must_match_task_detail(self):
+        result, _ = await self.verify(api_options={"list_tasks": [{
+            "id": TASK_ID, "requester": REQUESTER, "reward": str(REWARD + 1),
+            "expiryTime": datetime.fromtimestamp(EXPIRY, timezone.utc).isoformat().replace("+00:00", "Z"),
+            "status": "open", "mode": "bounty", "stakeRequired": False, "stakeBps": 0,
+        }]})
+        self.assertEqual(result["reason"], "taskmarket_public_listing_and_task_detail_mismatch")
+
+    async def test_nonzero_informational_stake_bps_is_bound_but_not_required(self):
+        stake_bps = 250
+        api_fetcher, rpc_fetcher, _ = make_environment(
+            task={"stakeBps": stake_bps},
+            receipt={"logs": [task_created_log(stake_bps=stake_bps)]},
+            rpc_results={"eth_call": task_record(stake_bps=stake_bps)},
+        )
+        result = await verify_taskmarket_reward_evidence(
+            api_fetcher, rpc_fetcher, canonical_task_id=TASK_ID,
+            verification_run_id="taskmarket-run-stake-bps", signing_key=KEY, now=NOW,
+        )
+        self.assertEqual(result["status"], "VERIFIED")
+
 
 
 if __name__ == "__main__":
