@@ -1,4 +1,5 @@
 /**
+ * [run-rpc-probe] one-time diagnostic marker; this file performs read-only calls only.
  * Read-only JSON-RPC health probe for Taskmarket escrow verification.
  * Only calls eth_chainId and eth_blockNumber. No credentials, wallet data,
  * transactions, writes, claims, or external state changes.
