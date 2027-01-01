@@ -1,0 +1,1 @@
+Isolated public-runner fixture for the exact Taskmarket POST handler method from private PR #512. See tests/test_render_route.py.
