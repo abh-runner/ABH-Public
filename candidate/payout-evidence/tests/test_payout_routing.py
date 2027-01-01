@@ -248,5 +248,95 @@ class PayoutRoutingTests(unittest.TestCase):
             RewardEvidenceEnvelope.from_signed_item(reward(), attestation_key=KEY, now=NOW, evidence_max_age=timedelta(0))
 
 
+    def test_provider_snapshot_stale_and_future_timestamps_are_rejected(self):
+        stale = snapshot(observed_at=(NOW - timedelta(days=2)).isoformat())
+        result = self.select([PayoutMethod(PayoutEvidenceEnvelope(json.dumps(stale)))])
+        self.assertIn("provider_evidence_stale_or_future_dated", result.reason_codes)
+        future = snapshot(observed_at=(NOW + timedelta(minutes=2)).isoformat())
+        result = self.select([PayoutMethod(PayoutEvidenceEnvelope(json.dumps(future)))])
+        self.assertIn("provider_evidence_stale_or_future_dated", result.reason_codes)
+
+    def test_provider_asset_contract_and_chain_are_exact(self):
+        candidate = method("binance", accepted_currencies=["USDC"], terms_currency="USDC")
+        wrong_contract = "eip155:8453/erc20:0x2222222222222222222222222222222222222222"
+        crypto_reward = envelope(reward(
+            reward_currency="USDC", asset_kind="crypto", asset_id=wrong_contract, network="BASE",
+        ))
+        result = self.select([candidate], reward_evidence=crypto_reward)
+        self.assertIsNone(result.method)
+        self.assertIn("reward_asset_not_exactly_verified", result.reason_codes)
+        wrong_chain = "eip155:1/erc20:0x1111111111111111111111111111111111111111"
+        with self.assertRaisesRegex(ValueError, "provider_evidence_asset_network_mismatch"):
+            PayoutMethod.from_signed_evidence(
+                snapshot("binance", asset_id=wrong_chain), attestation_key=KEY, now=NOW,
+            )
+
+    def test_provider_source_hosts_platform_urls_and_primary_url_are_checked(self):
+        with self.assertRaisesRegex(ValueError, "provider_source_url_host_rejected"):
+            PayoutMethod.from_signed_evidence(
+                snapshot("paypal", provider_source_urls=["https://www.binance.com/en/support"]),
+                attestation_key=KEY, now=NOW,
+            )
+        with self.assertRaisesRegex(ValueError, "platform_source_url_invalid"):
+            PayoutMethod.from_signed_evidence(
+                snapshot(platform_source_urls=["http://market.example/payouts"]),
+                attestation_key=KEY, now=NOW,
+            )
+        with self.assertRaisesRegex(ValueError, "provider_evidence_primary_source_invalid"):
+            PayoutMethod.from_signed_evidence(
+                snapshot(url="https://developer.paypal.com/other"),
+                attestation_key=KEY, now=NOW,
+            )
+
+    def test_provider_unknown_fields_and_subject_tampering_are_rejected(self):
+        with self.assertRaisesRegex(ValueError, "provider_evidence_schema_invalid"):
+            PayoutMethod.from_signed_evidence(
+                snapshot(account_number="never-store"), attestation_key=KEY, now=NOW,
+            )
+        item = snapshot()
+        item["account_alias"] = "paypal-secondary"
+        with self.assertRaisesRegex(ValueError, "provider_evidence_subject_mismatch"):
+            PayoutMethod.from_signed_evidence(item, attestation_key=KEY, now=NOW)
+
+    def test_provider_identity_signature_and_key_are_checked(self):
+        item = snapshot()
+        item["verifier"] = "untrusted_verifier"
+        with self.assertRaisesRegex(ValueError, "provider_evidence_identity_invalid"):
+            PayoutMethod.from_signed_evidence(item, attestation_key=KEY, now=NOW)
+        item = snapshot()
+        item["attestation_hmac_sha256"] = "0" * 64
+        with self.assertRaisesRegex(ValueError, "provider_evidence_signature_invalid"):
+            PayoutMethod.from_signed_evidence(item, attestation_key=KEY, now=NOW)
+        with self.assertRaises(ValueError):
+            PayoutMethod.from_signed_evidence(snapshot(), attestation_key="short", now=NOW)
+
+    def test_fiat_provider_does_not_implicitly_convert_crypto_reward(self):
+        crypto_reward = envelope(reward(
+            reward_currency="USDC", asset_kind="crypto", asset_id=BASE_USDC, network="BASE",
+        ))
+        fiat_candidate = method(
+            "paypal", accepted_currencies=["USDC"], terms_currency="USDC", asset_id="USDC",
+        )
+        result = self.select([fiat_candidate], reward_evidence=crypto_reward)
+        self.assertIsNone(result.method)
+        self.assertIn("reward_asset_not_exactly_verified", result.reason_codes)
+
+    def test_provider_selector_validates_country_platform_and_method_type(self):
+        with self.assertRaises(ValueError):
+            self.select([method()], payout_country="T1")
+        with self.assertRaises(ValueError):
+            self.select([method()], platform_id="Task Market")
+        with self.assertRaisesRegex(TypeError, "payout_method_requires_signed_evidence_envelope"):
+            PayoutMethod("raw-values")
+
+    def test_method_wrapper_contains_no_account_or_secret_material(self):
+        self.assertEqual(set(PayoutMethod.__dataclass_fields__), {"evidence"})
+        self.assertEqual(set(PayoutEvidenceEnvelope.__dataclass_fields__), {"signed_item_json"})
+        self.assertNotIn("password", PayoutEvidenceEnvelope.__dataclass_fields__)
+        self.assertNotIn("api_key", PayoutEvidenceEnvelope.__dataclass_fields__)
+        self.assertNotIn("wallet_private_key", PayoutEvidenceEnvelope.__dataclass_fields__)
+
+
+
 if __name__ == "__main__":
     unittest.main()
