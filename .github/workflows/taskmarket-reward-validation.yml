@@ -1,0 +1,24 @@
+name: Taskmarket reward evidence public validation
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "candidate/taskmarket-reward-evidence/**"
+      - ".github/workflows/taskmarket-reward-validation.yml"
+permissions:
+  contents: read
+jobs:
+  focused-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: "3.12"
+      - name: Compile exact Taskmarket fixture
+        run: python -m py_compile candidate/taskmarket-reward-evidence/src/taskmarket_reward_evidence_verifier.py candidate/taskmarket-reward-evidence/src/evidence_attestation.py candidate/taskmarket-reward-evidence/tests/test_taskmarket_reward_evidence_verifier.py
+      - name: Run read-only Taskmarket verifier tests
+        env:
+          PYTHONPATH: candidate/taskmarket-reward-evidence/src
+        run: python -m unittest discover -s candidate/taskmarket-reward-evidence/tests -v
