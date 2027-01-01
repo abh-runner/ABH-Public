@@ -40,6 +40,8 @@ def reward(**overrides):
         "observed_at": (NOW - timedelta(minutes=10)).isoformat().replace("+00:00", "Z"),
     }
     item.update(overrides)
+    if item["asset_kind"] == "fiat" and "reward_currency" in overrides and "asset_id" not in overrides:
+        item["asset_id"] = item["reward_currency"]
     return sign(item)
 
 
