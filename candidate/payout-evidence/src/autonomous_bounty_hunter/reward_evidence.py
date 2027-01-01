@@ -89,6 +89,11 @@ def reward_evidence_rejection_reason(
     expected_platform_id: str | None = None,
     expected_task_id: str | None = None,
 ) -> str | None:
+    if not isinstance(now, datetime) or now.tzinfo is None or now.utcoffset() is None:
+        return "reward_evidence_timestamp_invalid"
+    if (not isinstance(evidence_max_age, timedelta) or evidence_max_age <= timedelta(0)
+            or evidence_max_age > MAX_EVIDENCE_AGE):
+        return "reward_evidence_age_policy_invalid"
     if not isinstance(item, dict) or set(item) != _FIELDS:
         return "reward_evidence_schema_invalid"
     if item.get("type") != REWARD_EVIDENCE_TYPE or item.get("verifier") != REWARD_EVIDENCE_VERIFIER:
