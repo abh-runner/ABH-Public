@@ -267,28 +267,131 @@ test("records a safe deferred reason when every Base RPC endpoint is unavailable
   assert.equal(result.deferred_reasons.base_rpc_unavailable, 1);
 });
 
-test("leaves funding blocked when the Base RPC endpoint is not configured", async () => {
-  let writes = 0;
+test("uses public Base RPC fallbacks when no configured RPC URL is present", async () => {
+  const gates = [{ name: "funding", passed: false, blocked: true }];
+  let updateArgs = null;
+  const seen = [];
   const database = {
     prepare() {
       return {
-        bind() { return this; },
-        async first() {
-          return { assessment_id: 8, gates_json: JSON.stringify([{ name: "funding", passed: false, blocked: true }]) };
-        },
-        async run() { writes += 1; },
+        bind(...args) { this.args = args; return this; },
+        async first() { return { assessment_id: 8, gates_json: JSON.stringify(gates) }; },
+        async run() { updateArgs = this.args; return { meta: { changes: 1 } }; },
       };
     },
+  };
+  const fetchImpl = async (url, request) => {
+    seen.push(new URL(url).origin);
+    const method = JSON.parse(request.body).method;
+    const result = method === "eth_chainId" ? "0x2105" : method === "eth_blockNumber" ? "0x80" : receipt();
+    return { ok: true, text: async () => JSON.stringify({ jsonrpc: "2.0", id: 1, result }) };
   };
   const result = await verifyAndPersistTaskmarketEscrows({
     database,
     listings: [listing()],
     rpcUrl: "",
+    fetchImpl,
+    now: new Date("2026-12-08T19:00:00.000Z"),
   });
-  assert.equal(result.deferred, 1);
-  assert.equal(result.status, "PARTIAL");
-  assert.equal(result.deferred_reasons.base_rpc_not_configured, 1);
-  assert.equal(writes, 0);
+  assert.equal(result.verified, 1);
+  assert.ok(seen.includes("https://base-rpc.publicnode.com"));
+  assert.ok(updateArgs);
+});
+
+
+test("follows a same-host HTTPS redirect from a public Base RPC endpoint", async () => {
+  const gates = [{ name: "funding", passed: false, blocked: true }];
+  let updateArgs = null;
+  const seen = [];
+  const database = {
+    prepare() {
+      return {
+        bind(...args) { this.args = args; return this; },
+        async first() { return { assessment_id: 15, gates_json: JSON.stringify(gates) }; },
+        async run() { updateArgs = this.args; return { meta: { changes: 1 } }; },
+      };
+    },
+  };
+  const fetchImpl = async (url, request) => {
+    seen.push(url);
+    if (url === "https://rpcfree.com/base-rpc") {
+      return { ok: false, status: 301, headers: { get: name => name === "location" ? "/base-rpc/" : null } };
+    }
+    const method = JSON.parse(request.body).method;
+    const result = method === "eth_chainId" ? "0x2105" : method === "eth_blockNumber" ? "0x80" : receipt();
+    return { ok: true, text: async () => JSON.stringify({ jsonrpc: "2.0", id: 1, result }) };
+  };
+  const result = await verifyAndPersistTaskmarketEscrows({
+    database, listings: [listing()], rpcUrl: "https://rpcfree.com/base-rpc", fetchImpl,
+    now: new Date("2026-12-08T19:00:00.000Z"),
+  });
+  assert.equal(result.verified, 1);
+  assert.ok(seen.includes("https://rpcfree.com/base-rpc/"));
+  assert.ok(updateArgs);
+});
+
+test("rejects cross-host RPC redirects and continues to the next trusted Base endpoint", async () => {
+  const gates = [{ name: "funding", passed: false, blocked: true }];
+  let updateArgs = null;
+  const seen = [];
+  const database = {
+    prepare() {
+      return {
+        bind(...args) { this.args = args; return this; },
+        async first() { return { assessment_id: 16, gates_json: JSON.stringify(gates) }; },
+        async run() { updateArgs = this.args; return { meta: { changes: 1 } }; },
+      };
+    },
+  };
+  const fetchImpl = async (url, request) => {
+    seen.push(url);
+    if (url === "https://rpcfree.com/base-rpc") {
+      return { ok: false, status: 301, headers: { get: name => name === "location" ? "https://untrusted.example/rpc" : null } };
+    }
+    const method = JSON.parse(request.body).method;
+    const result = method === "eth_chainId" ? "0x2105" : method === "eth_blockNumber" ? "0x80" : receipt();
+    return { ok: true, text: async () => JSON.stringify({ jsonrpc: "2.0", id: 1, result }) };
+  };
+  const result = await verifyAndPersistTaskmarketEscrows({
+    database, listings: [listing()], rpcUrl: "https://rpcfree.com/base-rpc", fetchImpl,
+    now: new Date("2026-12-08T19:00:00.000Z"),
+  });
+  assert.equal(result.verified, 1);
+  assert.ok(!seen.some(url => url.includes("untrusted.example")));
+  assert.ok(seen.includes("https://base-rpc.publicnode.com"));
+  assert.ok(updateArgs);
+});
+
+test("falls back when a configured Base RPC reports the wrong chain id", async () => {
+  const gates = [{ name: "funding", passed: false, blocked: true }];
+  let updateArgs = null;
+  const seen = [];
+  const database = {
+    prepare() {
+      return {
+        bind(...args) { this.args = args; return this; },
+        async first() { return { assessment_id: 17, gates_json: JSON.stringify(gates) }; },
+        async run() { updateArgs = this.args; return { meta: { changes: 1 } }; },
+      };
+    },
+  };
+  const fetchImpl = async (url, request) => {
+    const host = new URL(url).hostname;
+    seen.push(host);
+    const method = JSON.parse(request.body).method;
+    const result = method === "eth_chainId"
+      ? (host === "configured-base-rpc.example" ? "0x1" : "0x2105")
+      : method === "eth_blockNumber" ? "0x80" : receipt();
+    return { ok: true, text: async () => JSON.stringify({ jsonrpc: "2.0", id: 1, result }) };
+  };
+  const result = await verifyAndPersistTaskmarketEscrows({
+    database, listings: [listing()], rpcUrl: "https://configured-base-rpc.example", fetchImpl,
+    now: new Date("2026-12-08T19:00:00.000Z"),
+  });
+  assert.equal(result.verified, 1);
+  assert.ok(seen.includes("configured-base-rpc.example"));
+  assert.ok(seen.includes("base-rpc.publicnode.com"));
+  assert.ok(updateArgs);
 });
 
 test("skips unsupported Taskmarket testnets instead of checking them against mainnet", async () => {
