@@ -5,6 +5,7 @@ on:
     paths:
       - "candidate/taskmarket-reward-evidence/**"
       - "candidate/taskmarket-render-route/**"
+      - "candidate/core-candidate-pipeline/**"
       - ".github/workflows/taskmarket-reward-validation.yml"
 permissions:
   contents: read
@@ -25,3 +26,4 @@ jobs:
         run: |
           python -m unittest discover -s candidate/taskmarket-reward-evidence/tests -v
           PYTHONPATH=candidate/taskmarket-reward-evidence/src python -m unittest discover -s candidate/taskmarket-render-route/tests -v
+          PYTHONPATH=candidate/core-candidate-pipeline/src python -m unittest discover -s candidate/core-candidate-pipeline/tests -v
