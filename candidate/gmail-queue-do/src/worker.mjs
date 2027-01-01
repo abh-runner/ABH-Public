@@ -21,6 +21,35 @@ function response(body, status = 200, headers = {}) {
 function jsonResponse(body, status = 200) {
   return Response.json(body, { status, headers: { "cache-control": NO_STORE } });
 }
+function bridgeError(code) {
+  const error = new Error(code);
+  error.code = code;
+  return error;
+}
+async function readBoundedRequestText(request, maxBytes) {
+  const declaredLength = Number(request.headers.get("content-length") || 0);
+  if (Number.isFinite(declaredLength) && declaredLength > maxBytes) throw bridgeError("BRIDGE_REQUEST_TOO_LARGE");
+  const reader = request.body?.getReader?.();
+  if (!reader) return "";
+  const chunks = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel();
+        throw bridgeError("BRIDGE_REQUEST_TOO_LARGE");
+      }
+      chunks.push(value);
+    }
+  } finally { reader.releaseLock(); }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
+  return new TextDecoder().decode(bytes);
+}
 function clearCookie() {
   return COOKIE_NAME + "=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Lax";
 }
@@ -166,10 +195,7 @@ async function handleBridge(request, env, operation) {
     return jsonResponse({ error: "BRIDGE_QUEUE_UNAVAILABLE" }, 503);
   }
   try {
-    const raw = await request.text();
-    if (new TextEncoder().encode(raw).byteLength > MAX_BRIDGE_REQUEST_BYTES) {
-      return jsonResponse({ error: "BRIDGE_REQUEST_TOO_LARGE" }, 413);
-    }
+    const raw = await readBoundedRequestText(request, MAX_BRIDGE_REQUEST_BYTES);
     let body;
     try { body = JSON.parse(raw); } catch { return jsonResponse({ error: "BRIDGE_REQUEST_INVALID" }, 400); }
     if (!body || typeof body !== "object" || Array.isArray(body)) {
@@ -188,7 +214,8 @@ async function handleBridge(request, env, operation) {
   } catch (error) {
     const code = typeof error?.code === "string" && /^BRIDGE_[A-Z0-9_]+$/.test(error.code)
       ? error.code : "BRIDGE_REQUEST_FAILED";
-    const status = code === "BRIDGE_QUEUE_UNAVAILABLE" || code === "BRIDGE_SECRET_INVALID" ? 503
+    const status = code === "BRIDGE_REQUEST_TOO_LARGE" ? 413
+      : code === "BRIDGE_QUEUE_UNAVAILABLE" || code === "BRIDGE_SECRET_INVALID" ? 503
       : code === "BRIDGE_ACK_STALE_LEASE" || code === "BRIDGE_ACK_CONFLICT" ? 409
       : code === "BRIDGE_REPLAY_DETECTED" ? 409
       : code === "BRIDGE_SIGNATURE_INVALID" || code === "BRIDGE_POLL_PEER_INVALID" ? 401
