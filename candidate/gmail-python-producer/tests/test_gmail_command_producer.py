@@ -207,7 +207,7 @@ class GmailCommandProducerTests(unittest.TestCase):
         ):
             with self.subTest(endpoint=endpoint):
                 with self.assertRaisesRegex(GmailProducerError, "endpoint_invalid"):
-                    GmailCommandProducer(endpoint, TEST_KEY, approval_key=OWNER_KEY, transport=signed_transport(calls))
+                    GmailCommandProducer(endpoint, TEST_KEY, transport=signed_transport(calls))
         self.assertEqual(calls, [])
 
     def test_idempotency_conflict_is_sanitized(self):
