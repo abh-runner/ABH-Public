@@ -85,6 +85,7 @@ function abhRunBridgePollCycle_(dependencies) {
   }
 
   const pollNow = now();
+  if (!Number.isSafeInteger(pollNow) || pollNow < 0) throw abhBridgeConsumerFail_("BRIDGE_CLOCK_INVALID");
   const requestId = abhBridgeNewId_("request", utilities);
   const nonce = abhBridgeNewId_("nonce", utilities);
   const poll = abhCreatePollRequest_(secret, pollNow, requestId, nonce);
