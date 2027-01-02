@@ -47,7 +47,7 @@ function abhLoadDraftLedger_(properties, nowMs) {
   const raw = properties.getProperty(ABH_DRAFT_LEDGER_PROPERTY_);
   if (!raw) return {};
   if (typeof raw !== "string" || Utilities.newBlob(raw).getBytes().length > ABH_DRAFT_LEDGER_MAX_BYTES_) {
-    throw abhDraftFail_("DRAFT_LEDGER_CORRUPT");
+    throw abhDraftFail_("DRAFT_LEDGER_CAPACITY");
   }
   let ledger;
   try { ledger = JSON.parse(raw); } catch (_) { throw abhDraftFail_("DRAFT_LEDGER_CORRUPT"); }
