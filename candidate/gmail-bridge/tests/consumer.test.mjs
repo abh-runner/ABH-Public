@@ -266,3 +266,18 @@ test("origin pin rejects HTTP, paths, credentials and cross-origin transport", (
   }), /BRIDGE_ORIGIN_INVALID/);
   assert.throws(() => h.context.abhBridgePostJson_("https://evil.example/internal/bridge/poll", {}, ORIGIN), /BRIDGE_URL_NOT_ALLOWED/);
 });
+
+
+test("Gmail create persists then times out: next lease reconciles marker without a second create", async () => {
+  const h = createHarness({ createAfterPersistThrows: true });
+  const first = await cycle(h);
+  assert.equal(first.retryable, 1);
+  assert.equal(h.createCalls(), 1);
+  assert.equal(h.state(), "PENDING");
+  const second = await cycle(h);
+  assert.equal(second.completed, 1);
+  assert.equal(second.acknowledged, 1);
+  assert.equal(h.attempts(), 2);
+  assert.equal(h.createCalls(), 1);
+  assert.equal(h.state(), "TERMINAL");
+});
