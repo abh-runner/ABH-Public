@@ -102,7 +102,7 @@ class GmailDraftDispatcherTests(unittest.IsolatedAsyncioTestCase):
     async def test_dispatch_requires_persisted_approval_and_passes_only_bound_draft(self):
         db, approval, draft_row = fixture()
         producer = FakeProducer()
-        result = await dispatch_approved_gmail_draft(db, approval["approval_id"], producer=producer, approval_key=KEY, now=NOW)
+        result = await dispatch_approved_gmail_draft(db, approval["approval_id"], producer=producer, now=NOW)
         self.assertEqual(result["status"], "QUEUED")
         self.assertEqual(result["approval_id"], approval["approval_id"])
         self.assertEqual(result["draft_id"], draft_row["draft_id"])
@@ -119,33 +119,33 @@ class GmailDraftDispatcherTests(unittest.IsolatedAsyncioTestCase):
         db, approval, draft_row = fixture()
         producer = FakeProducer()
         with self.assertRaisesRegex(RuntimeError, "approval_not_found"):
-            await dispatch_approved_gmail_draft(db, "0" * 32, producer=producer, approval_key=KEY, now=NOW)
+            await dispatch_approved_gmail_draft(db, "0" * 32, producer=producer, now=NOW)
         db.revoked.add(approval["approval_id"])
         with self.assertRaisesRegex(RuntimeError, "approval_revoked"):
-            await dispatch_approved_gmail_draft(db, approval["approval_id"], producer=producer, approval_key=KEY, now=NOW)
+            await dispatch_approved_gmail_draft(db, approval["approval_id"], producer=producer, now=NOW)
         db.revoked.clear()
         draft_row["draft_json"] = draft_row["draft_json"].replace("scoped fix", "different fix")
         with self.assertRaisesRegex(RuntimeError, "commercial_draft_hash_mismatch"):
-            await dispatch_approved_gmail_draft(db, approval["approval_id"], producer=producer, approval_key=KEY, now=NOW)
+            await dispatch_approved_gmail_draft(db, approval["approval_id"], producer=producer, now=NOW)
         self.assertEqual(producer.calls, [])
 
         expired_db, expired, _ = fixture(approved_at=NOW - timedelta(hours=3), ttl=timedelta(hours=1))
         with self.assertRaisesRegex(RuntimeError, "approval_expired"):
-            await dispatch_approved_gmail_draft(expired_db, expired["approval_id"], producer=producer, approval_key=KEY, now=NOW)
+            await dispatch_approved_gmail_draft(expired_db, expired["approval_id"], producer=producer, now=NOW)
         self.assertEqual(producer.calls, [])
 
     async def test_retries_reuse_the_same_persisted_approval_idempotency_key(self):
         db, approval, _ = fixture()
         producer = FakeProducer(kinds=("accepted", "duplicate"))
-        first = await dispatch_approved_gmail_draft(db, approval["approval_id"], producer=producer, approval_key=KEY, now=NOW)
-        second = await dispatch_approved_gmail_draft(db, approval["approval_id"], producer=producer, approval_key=KEY, now=NOW)
+        first = await dispatch_approved_gmail_draft(db, approval["approval_id"], producer=producer, now=NOW)
+        second = await dispatch_approved_gmail_draft(db, approval["approval_id"], producer=producer, now=NOW)
         self.assertEqual((first["status"], second["status"]), ("QUEUED", "DUPLICATE"))
         self.assertEqual(producer.calls[0]["owner_approval"], producer.calls[1]["owner_approval"])
 
     async def test_ambiguous_transport_keeps_approval_retriable_with_same_id(self):
         db, approval, _ = fixture()
         producer = FakeProducer(failure=GmailProducerError("transport_unavailable"))
-        result = await dispatch_approved_gmail_draft(db, approval["approval_id"], producer=producer, approval_key=KEY, now=NOW)
+        result = await dispatch_approved_gmail_draft(db, approval["approval_id"], producer=producer, now=NOW)
         self.assertEqual(result["status"], "ENQUEUE_OUTCOME_UNKNOWN")
         self.assertTrue(result["retry_with_same_approval_id"])
         self.assertEqual(result["approval_id"], approval["approval_id"])
