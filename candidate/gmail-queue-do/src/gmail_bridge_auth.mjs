@@ -255,7 +255,7 @@ async function verifyOwnerDraftApproval(request, secret, nowMs, cryptoImpl) {
   if (computedId !== envelope.approvalId) fail("BRIDGE_OWNER_APPROVAL_ID_MISMATCH");
   return Object.freeze({ approvalId: envelope.approvalId, draftId: approval.draft_id });
 }
-\nexport async function verifyEnqueueRequest(request, {
+export async function verifyEnqueueRequest(request, {
   secret,
   ownerApprovalSecret,
   nowMs = Date.now(),
