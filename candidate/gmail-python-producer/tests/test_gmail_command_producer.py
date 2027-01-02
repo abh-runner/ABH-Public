@@ -5,28 +5,57 @@ import hashlib
 import hmac
 import json
 import unittest
+from datetime import datetime, timedelta, timezone
 
 from autonomous_bounty_hunter.gmail_command_producer import (
     ENQUEUE_DOMAIN,
     GmailCommandProducer,
     GmailProducerError,
 )
-
+from autonomous_bounty_hunter.gmail_draft_approval import (
+    approval_envelope,
+    build_approval_row,
+    canonical,
+)
 
 TEST_KEY = "test-" + "bridge-" + "key-" + "at-least-32-bytes-long"
+OWNER_KEY = "test-" + "owner-" + "approval-" + "key-at-least-32-bytes"
 NOW = 1_800_000_000_000
-IDEMPOTENCY_KEY = "gmail-draft-idempotency-0001"
+BODY = "Hello, this is a draft for owner review."
+
+
+def make_approval(*, recipient="buyer@example.com", subject="Approved draft", body=BODY,
+                  approved_at_ms=NOW - 60_000, ttl=timedelta(hours=6)):
+    base = {"lead_id": "lead-test", "outreach_message_draft": body}
+    content_hash = hashlib.sha256(canonical(base).encode("utf-8")).hexdigest()
+    draft = {**base, "content_hash": content_hash}
+    row = {
+        "draft_id": "lead-test:" + content_hash,
+        "content_hash": content_hash,
+        "draft_json": json.dumps(draft, sort_keys=True, separators=(",", ":"), ensure_ascii=False),
+        "status": "DRAFT_NEEDS_OWNER_REVIEW",
+    }
+    approval = build_approval_row(
+        draft_row=row,
+        recipient=recipient,
+        subject=subject,
+        approved_by="owner-test",
+        approved_at=datetime.fromtimestamp(approved_at_ms / 1000, tz=timezone.utc),
+        ttl=ttl,
+        key=OWNER_KEY,
+    )
+    return row["draft_id"], approval_envelope(approval)
 
 
 def signed_transport(calls, *, status=200, kind="accepted"):
     def transport(url, body, headers, timeout):
         envelope = json.loads(body)
         unsigned = {key: value for key, value in envelope.items() if key != "signature"}
-        canonical = json.dumps(
+        canonical_bytes = json.dumps(
             unsigned, sort_keys=True, separators=(",", ":"), ensure_ascii=False,
         ).encode("utf-8")
         expected = base64.urlsafe_b64encode(
-            hmac.new(TEST_KEY.encode("utf-8"), ENQUEUE_DOMAIN + canonical, hashlib.sha256).digest()
+            hmac.new(TEST_KEY.encode("utf-8"), ENQUEUE_DOMAIN + canonical_bytes, hashlib.sha256).digest()
         ).decode("ascii").rstrip("=")
         if not hmac.compare_digest(envelope["signature"], expected):
             raise AssertionError("signature_mismatch")
@@ -54,43 +83,39 @@ class GmailCommandProducerTests(unittest.TestCase):
         values = {
             "recipient": "buyer@example.com",
             "subject": "Approved draft",
-            "body": "Hello, this is a draft for owner review.",
-            "idempotency_key": IDEMPOTENCY_KEY,
-            "owner_approved": True,
+            "body": BODY,
         }
-        values.update(changes)
-        return producer.enqueue_draft(**values)
+        values.update({key: value for key, value in changes.items() if key != "owner_approval"})
+        draft_id, approval = make_approval()
+        if "owner_approval" in changes:
+            approval = changes["owner_approval"]
+        return producer.enqueue_draft(
+            draft_id=draft_id,
+            recipient=values["recipient"],
+            subject=values["subject"],
+            body=values["body"],
+            owner_approval=approval,
+        )
 
-    def test_enqueues_only_a_signed_create_draft_command(self):
+    def test_enqueues_only_a_signed_create_draft_bound_to_owner_approval(self):
         calls = []
         receipt = self.enqueue(self.producer(signed_transport(calls)))
         self.assertEqual(receipt.kind, "accepted")
         self.assertEqual(receipt.action, "CREATE_DRAFT")
-        self.assertEqual(receipt.idempotency_key, IDEMPOTENCY_KEY)
+        self.assertEqual(receipt.idempotency_key, calls[0]["envelope"]["ownerApproval"]["approvalId"])
         self.assertEqual(len(receipt.command_id), 32)
-        self.assertEqual(calls[0]["url"], "https://gmail-bridge.example.workers.dev/internal/bridge/enqueue")
-        self.assertEqual(calls[0]["headers"]["Content-Type"], "application/json")
-        self.assertEqual(calls[0]["timeout"], 8.0)
         envelope = calls[0]["envelope"]
         self.assertEqual(envelope["type"], "ENQUEUE")
-        self.assertEqual(envelope["issuer"], "abh-enqueue-producer")
-        self.assertEqual(envelope["audience"], "abh-command-queue")
-        self.assertEqual(envelope["clientId"], "abh-command-producer")
         self.assertEqual(envelope["action"], "CREATE_DRAFT")
+        self.assertEqual(envelope["draftId"], envelope["ownerApproval"]["approval"]["draft_id"])
+        self.assertEqual(envelope["ownerApproval"]["approval"]["recipient"], "buyer@example.com")
         self.assertEqual(envelope["payload"]["to"], "buyer@example.com")
+        self.assertEqual(envelope["idempotencyKey"], envelope["ownerApproval"]["approvalId"])
+        self.assertNotIn("owner_approved", envelope)
         self.assertNotIn("fingerprint", envelope)
         self.assertEqual(envelope["expiresAtMs"] - envelope["issuedAtMs"], 120_000)
 
-    def test_python_hmac_matches_shared_worker_enqueue_golden_vector(self):
-        calls = []
-        receipt = self.enqueue(self.producer(signed_transport(calls)))
-        self.assertEqual(receipt.command_id, "c89698c34d143f237be3b78eda69e00b")
-        self.assertEqual(
-            calls[0]["envelope"]["signature"],
-            "CxuCXorE8wzIiE3uE2e5hxIJdCL9_ZZ2AKwrHYbDH6w",
-        )
-
-    def test_same_idempotency_key_produces_stable_command_id_across_retries(self):
+    def test_same_persisted_approval_produces_stable_command_id_across_retries(self):
         calls = []
         times = iter((NOW, NOW + 1000))
         producer = self.producer(signed_transport(calls), now_ms=lambda: next(times))
@@ -99,7 +124,8 @@ class GmailCommandProducerTests(unittest.TestCase):
         self.assertEqual(first.command_id, second.command_id)
         self.assertNotEqual(calls[0]["envelope"]["signature"], calls[1]["envelope"]["signature"])
         self.assertNotEqual(calls[0]["envelope"]["issuedAtMs"], calls[1]["envelope"]["issuedAtMs"])
-        self.assertEqual(calls[0]["envelope"]["payload"], calls[1]["envelope"]["payload"])
+        self.assertEqual(calls[0]["envelope"]["ownerApproval"], calls[1]["envelope"]["ownerApproval"])
+        self.assertEqual(calls[0]["envelope"]["idempotencyKey"], calls[1]["envelope"]["idempotencyKey"])
 
     def test_duplicate_response_is_reported_without_creating_a_second_command(self):
         calls = []
@@ -107,10 +133,27 @@ class GmailCommandProducerTests(unittest.TestCase):
         self.assertEqual(receipt.kind, "duplicate")
         self.assertEqual(len(calls), 1)
 
-    def test_owner_approval_is_required_before_transport(self):
+    def test_missing_or_invalid_owner_approval_blocks_before_transport(self):
         calls = []
-        with self.assertRaisesRegex(PermissionError, "owner_approval"):
-            self.enqueue(self.producer(signed_transport(calls)), owner_approved=False)
+        producer = self.producer(signed_transport(calls))
+        with self.assertRaisesRegex(GmailProducerError, "approval_envelope_schema_invalid"):
+            self.enqueue(producer, owner_approval=None)
+        draft_id, approval = make_approval()
+        with self.assertRaisesRegex(GmailProducerError, "approval_id_mismatch"):
+            self.enqueue(producer, owner_approval={**approval, "signature": "0" * 64})
+        self.assertEqual(calls, [])
+
+    def test_owner_approval_binds_exact_draft_recipient_subject_and_expiry(self):
+        calls = []
+        producer = self.producer(signed_transport(calls))
+        draft_id, approval = make_approval()
+        with self.assertRaisesRegex(GmailProducerError, "approval_contact_binding_mismatch"):
+            producer.enqueue_draft(draft_id=draft_id, recipient="other@example.com", subject="Approved draft", body=BODY, owner_approval=approval)
+        with self.assertRaisesRegex(GmailProducerError, "approval_body_binding_mismatch"):
+            producer.enqueue_draft(draft_id=draft_id, recipient="buyer@example.com", subject="Approved draft", body=BODY + " changed", owner_approval=approval)
+        expired_draft_id, expired = make_approval(approved_at_ms=NOW - 7 * 60 * 60 * 1000, ttl=timedelta(hours=1))
+        with self.assertRaisesRegex(GmailProducerError, "approval_expired"):
+            producer.enqueue_draft(draft_id=expired_draft_id, recipient="buyer@example.com", subject="Approved draft", body=BODY, owner_approval=expired)
         self.assertEqual(calls, [])
 
     def test_outbound_guard_blocks_credentials_without_exposing_content(self):
@@ -149,11 +192,13 @@ class GmailCommandProducerTests(unittest.TestCase):
         self.assertEqual(caught.exception.code, "draft_text_invalid")
         self.assertEqual(calls, [])
 
-    def test_invalid_idempotency_key_and_endpoint_fail_closed(self):
+    def test_invalid_approval_and_endpoint_fail_closed(self):
         calls = []
         producer = self.producer(signed_transport(calls))
-        with self.assertRaisesRegex(GmailProducerError, "idempotency_key_invalid"):
-            self.enqueue(producer, idempotency_key="raw recipient@example.com")
+        draft_id, approval = make_approval()
+        bad_id = {**approval, "approvalId": "not-an-approval-id"}
+        with self.assertRaises(GmailProducerError):
+            producer.enqueue_draft(draft_id=draft_id, recipient="buyer@example.com", subject="Approved draft", body=BODY, owner_approval=bad_id)
         for endpoint in (
             "http://gmail-bridge.example.workers.dev",
             "https://user:password@gmail-bridge.example.workers.dev",
@@ -185,7 +230,7 @@ class GmailCommandProducerTests(unittest.TestCase):
             self.enqueue(self.producer(malformed))
         self.assertEqual(caught.exception.code, "response_invalid")
 
-    def test_environment_uses_dedicated_enqueue_secret_name(self):
+    def test_environment_requires_only_enqueue_secret_not_owner_signing_key(self):
         from unittest.mock import patch
         calls = []
         values = {

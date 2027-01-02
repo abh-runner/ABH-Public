@@ -16,7 +16,10 @@ import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from typing import Callable, Mapping
+
+from .gmail_draft_approval import GmailDraftApprovalError, validate_approval_envelope
 from urllib.parse import urlsplit, urlunsplit
 
 from .outbound_guard import OutboundBlocked, ensure_outbound_safe
@@ -199,36 +202,56 @@ class GmailCommandProducer:
     def enqueue_draft(
         self,
         *,
+        draft_id: str,
         recipient: str,
         subject: str,
         body: str,
-        idempotency_key: str,
-        owner_approved: bool,
+        owner_approval: Mapping[str, object],
     ) -> GmailEnqueueReceipt:
-        """Queue a draft only after explicit owner approval.
+        """Queue one exact draft with a structurally valid persisted approval.
 
-        Reuse the same opaque idempotency key when retrying an ambiguous request.
-        A different body under the same key is rejected by the Durable Object.
+        The Worker cryptographically verifies the owner signature. The approval
+        ID is the queue idempotency key; retries reuse that same approval ID.
         """
-        if owner_approved is not True:
-            raise PermissionError("gmail_draft_requires_owner_approval")
-        if not _valid_id(idempotency_key):
-            raise GmailProducerError("idempotency_key_invalid")
+        if not isinstance(draft_id, str) or not draft_id or len(draft_id) > 256:
+            raise GmailProducerError("draft_id_invalid")
         self._validate_draft(recipient, subject, body)
-
+        if not isinstance(owner_approval, Mapping):
+            raise GmailProducerError("approval_envelope_schema_invalid")
+        try:
+            now_value = self._now_ms()
+            if isinstance(now_value, bool) or not isinstance(now_value, int) or now_value < 0:
+                raise GmailProducerError("clock_invalid")
+            approved = validate_approval_envelope(
+                dict(owner_approval),
+                draft_id=draft_id,
+                recipient=recipient,
+                subject=subject,
+                body=body,
+                now=datetime.fromtimestamp(now_value / 1000, tz=timezone.utc),
+            )
+        except GmailDraftApprovalError as exc:
+            raise GmailProducerError(str(exc)) from None
+        except (OverflowError, OSError, ValueError):
+            raise GmailProducerError("clock_invalid") from None
+        idempotency_key = approved["approval_id"]
+        if not _valid_id(idempotency_key):
+            raise GmailProducerError("approval_id_invalid")
+        issued_at_ms = now_value
         command_id = _command_id(idempotency_key)
-        issued_at_ms = self._now_ms()
-        if isinstance(issued_at_ms, bool) or not isinstance(issued_at_ms, int) or issued_at_ms < 0:
-            raise GmailProducerError("clock_invalid")
+        owner_envelope = dict(owner_approval)
+        _validate_json(owner_envelope)
         unsigned = {
             "v": VERSION,
             "type": "ENQUEUE",
             "issuer": ENQUEUE_ISSUER,
             "audience": ENQUEUE_AUDIENCE,
             "clientId": ENQUEUE_CLIENT_ID,
-            "commandId": command_id,
+            "commandId": _command_id(idempotency_key),
             "idempotencyKey": idempotency_key,
             "action": "CREATE_DRAFT",
+            "draftId": draft_id,
+            "ownerApproval": owner_envelope,
             "payload": {"to": recipient, "subject": subject, "body": body},
             "issuedAtMs": issued_at_ms,
             "expiresAtMs": issued_at_ms + MAX_TTL_MS,

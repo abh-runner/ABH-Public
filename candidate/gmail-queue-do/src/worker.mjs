@@ -207,6 +207,7 @@ async function handleBridge(request, env, operation) {
     const service = createGmailPrivateBridgeService({
       queueStub,
       secret,
+      ownerApprovalSecret: env.GMAIL_DRAFT_APPROVAL_SECRET,
     });
     const result = operation === "poll" ? await service.handlePoll(body)
       : operation === "ack" ? await service.handleAcknowledgement(body)
@@ -219,7 +220,7 @@ async function handleBridge(request, env, operation) {
       : rawCode === "QUEUE_ACK_CONFLICT" ? "BRIDGE_ACK_CONFLICT"
       : /^BRIDGE_[A-Z0-9_]+$/.test(rawCode) ? rawCode : "BRIDGE_REQUEST_FAILED";
     const status = code === "BRIDGE_REQUEST_TOO_LARGE" ? 413
-      : code === "BRIDGE_QUEUE_UNAVAILABLE" || code === "BRIDGE_SECRET_INVALID" ? 503
+      : code === "BRIDGE_QUEUE_UNAVAILABLE" || code === "BRIDGE_SECRET_INVALID" || code === "BRIDGE_OWNER_APPROVAL_NOT_CONFIGURED" ? 503
       : code === "BRIDGE_ACK_STALE_LEASE" || code === "BRIDGE_ACK_CONFLICT" ? 409
       : code === "BRIDGE_REPLAY_DETECTED" || code === "BRIDGE_IDEMPOTENCY_CONFLICT" ? 409
       : code === "BRIDGE_SIGNATURE_INVALID" || code === "BRIDGE_POLL_PEER_INVALID" ? 401

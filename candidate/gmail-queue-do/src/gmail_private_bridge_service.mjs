@@ -30,6 +30,7 @@ function validNow(nowMs) {
 export function createGmailPrivateBridgeService({
   queueStub,
   secret,
+  ownerApprovalSecret,
   cryptoImpl = globalThis.crypto,
   now = () => Date.now(),
   leaseMs = DEFAULT_LEASE_MS,
@@ -83,7 +84,7 @@ export function createGmailPrivateBridgeService({
 
   async function handleEnqueue(envelope) {
     const nowMs = validNow(now());
-    const verified = await verifyEnqueueRequest(envelope, { secret, nowMs, cryptoImpl });
+    const verified = await verifyEnqueueRequest(envelope, { secret, ownerApprovalSecret, nowMs, cryptoImpl });
     const result = await queueCall("/internal/enqueue", {
       commandId: verified.commandId,
       idempotencyKey: verified.idempotencyKey,

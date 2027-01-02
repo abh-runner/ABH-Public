@@ -1,4 +1,5 @@
 name: Gmail Python producer validation
+# Re-run after removing stale owner-key constructor from tests.
 on:
   pull_request:
     branches:
@@ -24,9 +25,9 @@ jobs:
         uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
           python-version: "3.12"
-      - name: Compile producer and tests
-        run: python -m py_compile candidate/gmail-python-producer/src/autonomous_bounty_hunter/gmail_command_producer.py candidate/gmail-python-producer/src/autonomous_bounty_hunter/outbound_guard.py candidate/gmail-python-producer/tests/test_gmail_command_producer.py
-      - name: Run isolated producer tests
+      - name: Compile producer, approval store, dispatcher and Render caller
+        run: python -m py_compile candidate/gmail-python-producer/src/autonomous_bounty_hunter/gmail_command_producer.py candidate/gmail-python-producer/src/autonomous_bounty_hunter/gmail_draft_approval.py candidate/gmail-python-producer/src/autonomous_bounty_hunter/outbound_guard.py candidate/gmail-python-producer/src/gmail_draft_dispatcher.py candidate/gmail-python-producer/render_app.py candidate/gmail-python-producer/tests/test_gmail_command_producer.py candidate/gmail-python-producer/tests/test_gmail_draft_dispatcher.py
+      - name: Run isolated producer and persisted approval tests
         env:
           PYTHONPATH: candidate/gmail-python-producer/src
         run: python -m unittest discover -s candidate/gmail-python-producer/tests -v

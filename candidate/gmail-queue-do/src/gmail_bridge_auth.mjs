@@ -16,6 +16,7 @@ const POLL_ISSUER = "abh-gmail-bridge";
 const POLL_AUDIENCE = "abh-command-queue";
 const CLIENT_ID = "project-gmail-bridge";
 const ENQUEUE_DOMAIN = "ABH-GMAIL-ENQUEUE-V1\n";
+const OWNER_APPROVAL_DOMAIN = "ABH-GMAIL-DRAFT-APPROVAL-V1\n";
 const ENQUEUE_ISSUER = "abh-enqueue-producer";
 const ENQUEUE_AUDIENCE = "abh-command-queue";
 const ENQUEUE_CLIENT_ID = "abh-command-producer";
@@ -206,16 +207,66 @@ export async function signEnqueueRequest(fields, secret, { cryptoImpl = globalTh
   return Object.freeze({ ...request, signature: await signature(ENQUEUE_DOMAIN, request, secret, cryptoImpl) });
 }
 
+
+async function verifyOwnerDraftApproval(request, secret, nowMs, cryptoImpl) {
+  checkSecret(secret);
+  const envelope = request.ownerApproval;
+  if (!envelope || typeof envelope !== "object" || Array.isArray(envelope)) fail("BRIDGE_OWNER_APPROVAL_INVALID");
+  exactKeys(envelope, ["approvalId", "approval", "signature"], "BRIDGE_OWNER_APPROVAL_FIELDS_INVALID");
+  const approval = envelope.approval;
+  if (!approval || typeof approval !== "object" || Array.isArray(approval)) fail("BRIDGE_OWNER_APPROVAL_INVALID");
+  exactKeys(approval, ["version", "draft_id", "source_content_hash", "recipient", "subject",
+    "body_sha256", "approved_by", "approved_at", "expires_at"], "BRIDGE_OWNER_APPROVAL_FIELDS_INVALID");
+  if (approval.version !== 1 || typeof approval.draft_id !== "string" ||
+      approval.draft_id !== request.draftId || envelope.approvalId !== request.idempotencyKey ||
+      !/^[0-9a-f]{32}$/.test(envelope.approvalId) ||
+      !/^[0-9a-f]{64}$/.test(approval.source_content_hash) ||
+      !/^[0-9a-f]{64}$/.test(approval.body_sha256) ||
+      typeof approval.approved_by !== "string" || !approval.approved_by.trim() || approval.approved_by.length > 200 ||
+      approval.recipient !== request.payload.to || approval.subject !== request.payload.subject) {
+    fail("BRIDGE_OWNER_APPROVAL_BINDING_INVALID");
+  }
+  const bodyDigest = new Uint8Array(await cryptoImpl.subtle.digest("SHA-256", utf8(request.payload.body)));
+  const bodyHash = Array.from(bodyDigest, byte => byte.toString(16).padStart(2, "0")).join("");
+  if (bodyHash !== approval.body_sha256) fail("BRIDGE_OWNER_APPROVAL_BODY_MISMATCH");
+  if (typeof approval.approved_at !== "string" || !/(?:Z|[+-]\d{2}:\d{2})$/.test(approval.approved_at) ||
+      typeof approval.expires_at !== "string" || !/(?:Z|[+-]\d{2}:\d{2})$/.test(approval.expires_at)) {
+    fail("BRIDGE_OWNER_APPROVAL_TIME_INVALID");
+  }
+  const approvedAt = Date.parse(approval.approved_at);
+  const expiresAt = Date.parse(approval.expires_at);
+  if (!Number.isFinite(approvedAt) || !Number.isFinite(expiresAt) ||
+      expiresAt <= approvedAt || expiresAt - approvedAt > 24 * 60 * 60 * 1000 ||
+      approvedAt > nowMs + MAX_FUTURE_SKEW_MS || expiresAt <= nowMs) {
+    fail("BRIDGE_OWNER_APPROVAL_TIME_INVALID");
+  }
+  if (typeof envelope.signature !== "string" || !/^[0-9a-f]{64}$/.test(envelope.signature)) {
+    fail("BRIDGE_OWNER_APPROVAL_SIGNATURE_INVALID");
+  }
+  const key = await importHmacKey(secret, cryptoImpl);
+  const supplied = Uint8Array.from(envelope.signature.match(/../g), pair => parseInt(pair, 16));
+  let valid = false;
+  try { valid = await cryptoImpl.subtle.verify("HMAC", key, supplied, utf8(OWNER_APPROVAL_DOMAIN + canonicalize(approval))); }
+  catch { valid = false; }
+  if (!valid) fail("BRIDGE_OWNER_APPROVAL_SIGNATURE_INVALID");
+  const approvalIdInput = canonicalize(approval) + ":" + envelope.signature;
+  const idDigest = new Uint8Array(await cryptoImpl.subtle.digest("SHA-256", utf8(approvalIdInput)));
+  const computedId = Array.from(idDigest, byte => byte.toString(16).padStart(2, "0")).join("").slice(0, 32);
+  if (computedId !== envelope.approvalId) fail("BRIDGE_OWNER_APPROVAL_ID_MISMATCH");
+  return Object.freeze({ approvalId: envelope.approvalId, draftId: approval.draft_id });
+}
 export async function verifyEnqueueRequest(request, {
   secret,
+  ownerApprovalSecret,
   nowMs = Date.now(),
   cryptoImpl = globalThis.crypto,
 } = {}) {
   checkSecret(secret);
   if (!request || typeof request !== "object" || Array.isArray(request)) fail("BRIDGE_ENQUEUE_INVALID");
   if (utf8(JSON.stringify(request)).byteLength > MAX_ENQUEUE_BYTES) fail("BRIDGE_ENQUEUE_TOO_LARGE");
-  const keys = ["v", "type", "issuer", "audience", "clientId", "commandId", "idempotencyKey",
+  const baseKeys = ["v", "type", "issuer", "audience", "clientId", "commandId", "idempotencyKey",
     "action", "payload", "issuedAtMs", "expiresAtMs", "signature"];
+  const keys = request.action === "CREATE_DRAFT" ? [...baseKeys, "draftId", "ownerApproval"] : baseKeys;
   exactKeys(request, keys, "BRIDGE_ENQUEUE_FIELDS_INVALID");
   if (request.v !== VERSION || request.type !== "ENQUEUE" || request.issuer !== ENQUEUE_ISSUER ||
       request.audience !== ENQUEUE_AUDIENCE || request.clientId !== ENQUEUE_CLIENT_ID) {
@@ -231,8 +282,14 @@ export async function verifyEnqueueRequest(request, {
   }
   if (!["PING", "READ_METADATA", "CREATE_DRAFT"].includes(request.action)) fail("BRIDGE_ENQUEUE_ACTION_NOT_ALLOWED");
   validateEnqueuePayload(request.action, request.payload);
+  if (request.action === "CREATE_DRAFT") {
+    if (typeof request.draftId !== "string" || !request.draftId || request.draftId.length > 256) fail("BRIDGE_ENQUEUE_DRAFT_ID_INVALID");
+    if (typeof ownerApprovalSecret !== "string" || utf8(ownerApprovalSecret).byteLength < 32) fail("BRIDGE_OWNER_APPROVAL_NOT_CONFIGURED");
+    await verifyOwnerDraftApproval(request, ownerApprovalSecret, nowMs, cryptoImpl);
+  }
   const stableIdentity = { commandId: request.commandId, idempotencyKey: request.idempotencyKey,
-    action: request.action, payload: request.payload };
+    action: request.action, payload: request.payload, draftId: request.draftId ?? null,
+    approvalId: request.ownerApproval?.approvalId ?? null };
   const digest = new Uint8Array(await cryptoImpl.subtle.digest("SHA-256", utf8(canonicalize(stableIdentity))));
   const fingerprint = Array.from(digest, byte => byte.toString(16).padStart(2, "0")).join("");
   return Object.freeze({
@@ -241,6 +298,8 @@ export async function verifyEnqueueRequest(request, {
     fingerprint,
     action: request.action,
     payload: request.payload,
+    draftId: request.draftId ?? null,
+    approvalId: request.ownerApproval?.approvalId ?? null,
     expiresAtMs: request.expiresAtMs,
   });
 }
