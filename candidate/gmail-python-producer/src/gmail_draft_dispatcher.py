@@ -7,7 +7,6 @@ idempotency key. This module never sends mail or creates a Gmail draft directly.
 from __future__ import annotations
 
 import json
-import os
 from datetime import datetime, timezone
 from typing import Any
 
@@ -28,20 +27,16 @@ async def dispatch_approved_gmail_draft(
     approval_id: str,
     *,
     producer: GmailCommandProducer | None = None,
-    approval_key: str | None = None,
     now: datetime | None = None,
 ) -> dict[str, Any]:
     """Load and verify one persisted owner approval, then idempotently enqueue it.
 
-    The owner HMAC key is used only for verification in the trusted runtime. The
-    producer receives the signed envelope and the Worker independently verifies
-    it before the Durable Object accepts CREATE_DRAFT.
+    The owner HMAC key is never loaded by the ABH runtime. This dispatcher
+    checks persisted content/expiry/revocation bindings; the Worker independently
+    verifies the HMAC before the Durable Object accepts CREATE_DRAFT.
     """
     if not isinstance(approval_id, str) or len(approval_id) != 32 or any(ch not in "0123456789abcdef" for ch in approval_id):
         raise GmailDraftDispatchError("approval_id_invalid")
-    key = approval_key if approval_key is not None else os.environ.get("ABH_GMAIL_DRAFT_APPROVAL_HMAC_KEY")
-    if not isinstance(key, str) or len(key.encode("utf-8")) < 32:
-        raise GmailDraftDispatchError("approval_verifier_not_configured")
     observed = now or datetime.now(timezone.utc)
     if observed.tzinfo is None or observed.utcoffset() is None:
         raise GmailDraftDispatchError("dispatch_clock_invalid")
@@ -69,7 +64,7 @@ async def dispatch_approved_gmail_draft(
 
     try:
         verified = verify_approval_row(
-            approval_row, draft_row=draft_row, key=key, now=observed, revoked=revoked,
+            approval_row, draft_row=draft_row, now=observed, revoked=revoked,
         )
         draft = json.loads(draft_row["draft_json"])
         envelope = approval_envelope(approval_row)
