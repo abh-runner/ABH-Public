@@ -229,8 +229,8 @@ async function verifyOwnerDraftApproval(request, secret, nowMs, cryptoImpl) {
   const bodyDigest = new Uint8Array(await cryptoImpl.subtle.digest("SHA-256", utf8(request.payload.body)));
   const bodyHash = Array.from(bodyDigest, byte => byte.toString(16).padStart(2, "0")).join("");
   if (bodyHash !== approval.body_sha256) fail("BRIDGE_OWNER_APPROVAL_BODY_MISMATCH");
-  if (typeof approval.approved_at !== "string" || !/(?:Z|[+-]\\d{2}:\\d{2})$/.test(approval.approved_at) ||
-      typeof approval.expires_at !== "string" || !/(?:Z|[+-]\\d{2}:\\d{2})$/.test(approval.expires_at)) {
+  if (typeof approval.approved_at !== "string" || !/(?:Z|[+-]\d{2}:\d{2})$/.test(approval.approved_at) ||
+      typeof approval.expires_at !== "string" || !/(?:Z|[+-]\d{2}:\d{2})$/.test(approval.expires_at)) {
     fail("BRIDGE_OWNER_APPROVAL_TIME_INVALID");
   }
   const approvedAt = Date.parse(approval.approved_at);
