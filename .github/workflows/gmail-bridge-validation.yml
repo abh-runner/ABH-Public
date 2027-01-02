@@ -25,7 +25,9 @@ jobs:
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: "22"
-      - name: Syntax-check Apps Script V8 source
-        run: node --check --input-type=commonjs < candidate/gmail-bridge/Protocol.gs
+      - name: Syntax-check Apps Script V8 sources
+        run: |
+          node --check --input-type=commonjs < candidate/gmail-bridge/Protocol.gs
+          node --check --input-type=commonjs < candidate/gmail-bridge/Executor.gs
       - name: Run Node and Apps Script-source protocol tests
         run: node --test candidate/gmail-bridge/tests/*.test.mjs
