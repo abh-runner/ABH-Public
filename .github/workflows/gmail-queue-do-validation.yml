@@ -1,5 +1,5 @@
 name: Gmail queue Durable Object validation
-# Re-run after final owner-approval source sync.
+# Re-run after final owner-approval source and test corrections.
 # Runs the complete DO, private bridge, and Worker route integration suite.
 on:
   workflow_dispatch:
