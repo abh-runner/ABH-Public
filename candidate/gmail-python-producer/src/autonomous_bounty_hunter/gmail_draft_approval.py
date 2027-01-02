@@ -157,9 +157,13 @@ def approval_envelope(row: dict[str, Any]) -> dict[str, Any]:
     return {"approvalId": row.get("approval_id"), "approval": payload, "signature": row.get("signature")}
 
 
-def verify_approval_envelope(envelope: Any, *, key: Any, draft_id: str, recipient: str,
-                             subject: str, body: str, now: datetime | None = None) -> dict[str, Any]:
-    load_key(key)
+def validate_approval_envelope(envelope: Any, *, draft_id: str, recipient: str,
+                              subject: str, body: str, now: datetime | None = None) -> dict[str, Any]:
+    """Validate structure and binding without possessing the owner HMAC key.
+
+    The trusted Worker performs cryptographic verification. The ABH runtime
+    intentionally receives no owner signing/verifier secret.
+    """
     if not isinstance(envelope, dict) or set(envelope) != _ENVELOPE_FIELDS:
         raise GmailDraftApprovalError("approval_envelope_schema_invalid")
     payload = envelope.get("approval")
@@ -169,29 +173,20 @@ def verify_approval_envelope(envelope: Any, *, key: Any, draft_id: str, recipien
         raise GmailDraftApprovalError("approval_schema_invalid")
     if not isinstance(signature, str) or not re.fullmatch(r"[0-9a-f]{64}", signature):
         raise GmailDraftApprovalError("approval_signature_invalid")
-    text = canonical(payload)
-    expected_signature = sign_payload(payload, key)
-    if not hmac.compare_digest(expected_signature, signature):
-        raise GmailDraftApprovalError("approval_signature_invalid")
-    expected_id = sha256_hex(text + ":" + signature)[:32]
+    expected_id = sha256_hex(canonical(payload) + ":" + signature)[:32]
     if not isinstance(approval_id, str) or not _HEX32.fullmatch(approval_id) or not hmac.compare_digest(approval_id, expected_id):
         raise GmailDraftApprovalError("approval_id_mismatch")
     if payload.get("draft_id") != draft_id:
         raise GmailDraftApprovalError("approval_draft_id_mismatch")
-    try:
-        normalized_recipient, normalized_subject, normalized_owner = _validate_contact(
-            payload.get("recipient"), payload.get("subject"), payload.get("approved_by"),
-        )
-    except GmailDraftApprovalError:
-        raise
+    normalized_recipient, normalized_subject, _ = _validate_contact(
+        payload.get("recipient"), payload.get("subject"), payload.get("approved_by"),
+    )
     if normalized_recipient != recipient or normalized_subject != subject:
         raise GmailDraftApprovalError("approval_contact_binding_mismatch")
     if not isinstance(body, str) or payload.get("body_sha256") != sha256_hex(body):
         raise GmailDraftApprovalError("approval_body_binding_mismatch")
     if not isinstance(payload.get("source_content_hash"), str) or not _HEX64.fullmatch(payload["source_content_hash"]):
         raise GmailDraftApprovalError("approval_source_hash_invalid")
-    if not isinstance(payload.get("approved_by"), str) or not payload["approved_by"].strip():
-        raise GmailDraftApprovalError("approval_owner_invalid")
     approved_at = _aware(payload.get("approved_at"), "approved_at")
     expires_at = _aware(payload.get("expires_at"), "expires_at")
     if expires_at <= approved_at or expires_at - approved_at > MAX_LIFETIME:
@@ -216,7 +211,18 @@ def verify_approval_envelope(envelope: Any, *, key: Any, draft_id: str, recipien
     }
 
 
-def verify_approval_row(row: Any, *, draft_row: Any, key: Any,
+def verify_approval_envelope(envelope: Any, *, key: Any, draft_id: str, recipient: str,
+                             subject: str, body: str, now: datetime | None = None) -> dict[str, Any]:
+    """Owner-side helper that additionally verifies the HMAC signature."""
+    result = validate_approval_envelope(
+        envelope, draft_id=draft_id, recipient=recipient, subject=subject, body=body, now=now,
+    )
+    payload = envelope["approval"]
+    if not hmac.compare_digest(sign_payload(payload, key), envelope["signature"]):
+        raise GmailDraftApprovalError("approval_signature_invalid")
+    return result
+
+def verify_approval_row(row: Any, *, draft_row: Any,
                         now: datetime | None = None, revoked: bool = False) -> dict[str, Any]:
     if revoked:
         raise GmailDraftApprovalError("approval_revoked")
@@ -226,8 +232,8 @@ def verify_approval_row(row: Any, *, draft_row: Any, key: Any,
         raise GmailDraftApprovalError("commercial_draft_not_owner_approved")
     draft = _draft_from_row(draft_row)
     envelope = approval_envelope(row)
-    result = verify_approval_envelope(
-        envelope, key=key, draft_id=str(draft_row.get("draft_id", "")),
+    result = validate_approval_envelope(
+        envelope, draft_id=str(draft_row.get("draft_id", "")),
         recipient=str(envelope.get("approval", {}).get("recipient", "")),
         subject=str(envelope.get("approval", {}).get("subject", "")),
         body=draft["outreach_message_draft"], now=now,
