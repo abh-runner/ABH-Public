@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
+import { webcrypto } from "node:crypto";
 import worker from "../src/worker.mjs";
 import {
   signAcknowledgement,
@@ -7,10 +8,12 @@ import {
   signPollRequest,
   verifyBatchResponse,
   verifyEnqueueRequest,
+  canonicalize,
 } from "../src/gmail_bridge_auth.mjs";
 
 const SECRET = "test-gmail-bridge-secret-at-least-32-bytes";
 const ENQUEUE_SECRET = "test-bridge-key-at-least-32-bytes-long";
+const OWNER_APPROVAL_SECRET = "synthetic-owner-approval-secret-at-least-32-bytes";
 
 function configuration(overrides = {}) {
   const calls = [];
@@ -59,6 +62,7 @@ function configuration(overrides = {}) {
     env: {
       GMAIL_BRIDGE_SECRET: SECRET,
       GMAIL_ENQUEUE_SECRET: ENQUEUE_SECRET,
+      GMAIL_DRAFT_APPROVAL_SECRET: OWNER_APPROVAL_SECRET,
       GMAIL_COMMAND_QUEUE: namespace,
       ...overrides,
     },
@@ -149,6 +153,13 @@ test("enqueue and poll/ack credentials are isolated from one another", async () 
     method: "POST", body: JSON.stringify(enqueue),
   }), bridgeOnly);
   assert.equal(enqueueResponse.status, 503);
+
+  const noOwnerVerifier = { ...env };
+  delete noOwnerVerifier.GMAIL_DRAFT_APPROVAL_SECRET;
+  const approvalResponse = await worker.fetch(new Request("https://adapter.example.workers.dev/internal/bridge/enqueue", {
+    method: "POST", body: JSON.stringify(enqueue),
+  }), noOwnerVerifier);
+  assert.equal(approvalResponse.status, 503);
 });
 
 test("private bridge routes fail closed when the secret or queue binding is absent", async () => {
@@ -181,47 +192,72 @@ test("private bridge routes enforce POST and bounded JSON requests", async () =>
   assert.equal(malformed.status, 400);
 });
 
-async function enqueueEnvelope(secret = ENQUEUE_SECRET, overrides = {}) {
-  const now = Date.now();
-  return signEnqueueRequest({
-    commandId: "command_000000000002",
-    idempotencyKey: "idem_000000000000001",
-    action: "CREATE_DRAFT",
-    payload: { to: "buyer@example.com", subject: "ABH draft test", body: "Draft only." },
-    issuedAtMs: now,
-    expiresAtMs: now + 60_000,
-    ...overrides,
-  }, secret);
+async function makeOwnerApproval({ draftId, payload, issuedAtMs = Date.now() - 1000 } = {}) {
+  const digest = new Uint8Array(await webcrypto.subtle.digest("SHA-256", new TextEncoder().encode(payload.body)));
+  const bodyHash = Array.from(digest, byte => byte.toString(16).padStart(2, "0")).join("");
+  const approval = { version: 1, draft_id: draftId, source_content_hash: "a".repeat(64),
+    recipient: payload.to, subject: payload.subject, body_sha256: bodyHash, approved_by: "owner-test",
+    approved_at: new Date(issuedAtMs).toISOString(), expires_at: new Date(issuedAtMs + 6 * 60 * 60 * 1000).toISOString() };
+  const key = await webcrypto.subtle.importKey("raw", new TextEncoder().encode(OWNER_APPROVAL_SECRET),
+    { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const raw = new Uint8Array(await webcrypto.subtle.sign("HMAC", key,
+    new TextEncoder().encode("ABH-GMAIL-DRAFT-APPROVAL-V1\n" + canonicalize(approval))));
+  const signature = Array.from(raw, byte => byte.toString(16).padStart(2, "0")).join("");
+  const idDigest = new Uint8Array(await webcrypto.subtle.digest("SHA-256",
+    new TextEncoder().encode(canonicalize(approval) + ":" + signature)));
+  const approvalId = Array.from(idDigest, byte => byte.toString(16).padStart(2, "0")).join("").slice(0, 32);
+  return { approvalId, approval, signature };
 }
 
-test("Python enqueue producer HMAC matches the shared cross-runtime golden vector", async () => {
+async function enqueueEnvelope(secret = ENQUEUE_SECRET, overrides = {}) {
+  const now = Date.now();
+  const payload = overrides.payload ?? { to: "buyer@example.com", subject: "ABH draft test", body: "Draft only." };
+  const draftId = overrides.draftId ?? "lead-worker:" + "a".repeat(64);
+  const action = overrides.action ?? "CREATE_DRAFT";
+  if (action !== "CREATE_DRAFT") return signEnqueueRequest({
+    commandId: "command_000000000002", idempotencyKey: "idem_000000000000001", action, payload,
+    issuedAtMs: now, expiresAtMs: now + 60_000, ...overrides,
+  }, secret);
+  const ownerApproval = overrides.ownerApproval ?? await makeOwnerApproval({ draftId, payload });
+  const idempotencyKey = ownerApproval.approvalId;
+  const digest = new Uint8Array(await webcrypto.subtle.digest("SHA-256",
+    new TextEncoder().encode("abh-gmail-command-v1:" + idempotencyKey)));
+  const commandId = Array.from(digest, byte => byte.toString(16).padStart(2, "0")).join("").slice(0, 32);
+  return signEnqueueRequest({ commandId, idempotencyKey, action, draftId, ownerApproval, payload,
+    issuedAtMs: now, expiresAtMs: now + 60_000, ...overrides }, secret);
+}
+
+test("Python producer HMAC and persisted owner approval match the cross-runtime golden vector", async () => {
   const envelope = {
-    v: 1,
-    type: "ENQUEUE",
-    issuer: "abh-enqueue-producer",
-    audience: "abh-command-queue",
-    clientId: "abh-command-producer",
-    commandId: "c89698c34d143f237be3b78eda69e00b",
-    idempotencyKey: "gmail-draft-idempotency-0001",
-    action: "CREATE_DRAFT",
-    payload: {
-      to: "buyer@example.com",
-      subject: "Approved draft",
-      body: "Hello, this is a draft for owner review.",
+    v: 1, type: "ENQUEUE", issuer: "abh-enqueue-producer", audience: "abh-command-queue",
+    clientId: "abh-command-producer", commandId: "459890a586c1047dd93d1321dfa37496",
+    idempotencyKey: "d0f7b216deb6f81634c02cee1e30c08e", action: "CREATE_DRAFT",
+    draftId: "lead-test:35f411ea99c43ea9403304897d5df0df278f6690f4a5007b6137fc178d586c1e",
+    ownerApproval: {
+      approvalId: "d0f7b216deb6f81634c02cee1e30c08e",
+      approval: {
+        version: 1,
+        draft_id: "lead-test:35f411ea99c43ea9403304897d5df0df278f6690f4a5007b6137fc178d586c1e",
+        source_content_hash: "35f411ea99c43ea9403304897d5df0df278f6690f4a5007b6137fc178d586c1e",
+        recipient: "buyer@example.com", subject: "Approved draft",
+        body_sha256: "b31b68fbb22b386bcfb7f01aed5ae21c0c9bd4170651b5374d593cf16e151fb1",
+        approved_by: "owner-test", approved_at: "2027-01-15T07:59:00+00:00", expires_at: "2027-01-15T13:59:00+00:00",
+      },
+      signature: "4eb7153cb4bec40fe755903857e8075657b1975d8832c99dbb05256f1375012e",
     },
-    issuedAtMs: 1_800_000_000_000,
-    expiresAtMs: 1_800_000_120_000,
-    signature: "CxuCXorE8wzIiE3uE2e5hxIJdCL9_ZZ2AKwrHYbDH6w",
+    payload: { to: "buyer@example.com", subject: "Approved draft", body: "Hello, this is a draft for owner review." },
+    issuedAtMs: 1_800_000_000_000, expiresAtMs: 1_800_000_120_000,
+    signature: "SJuGrjdG51kdL819sh2VfrDzL4XasPoC-0NsZm2_-GA",
   };
   const verified = await verifyEnqueueRequest(envelope, {
-    secret: ENQUEUE_SECRET,
+    secret: ENQUEUE_SECRET, ownerApprovalSecret: "test-owner-approval-key-at-least-32-bytes",
     nowMs: 1_800_000_000_000,
   });
   assert.equal(verified.commandId, envelope.commandId);
-  assert.equal(verified.action, "CREATE_DRAFT");
+  assert.equal(verified.approvalId, envelope.ownerApproval.approvalId);
+  assert.equal(verified.draftId, envelope.draftId);
   assert.match(verified.fingerprint, /^[a-f0-9]{64}$/);
 });
-
 test("private enqueue route authenticates and forwards a constrained idempotent draft command", async () => {
   const { env, calls } = configuration();
   const envelope = await enqueueEnvelope();
@@ -233,10 +269,10 @@ test("private enqueue route authenticates and forwards a constrained idempotent 
   assert.equal(response.status, 200);
   assert.deepEqual(await response.json(), {
     kind: "accepted",
-    commandId: "command_000000000002",
+    commandId: envelope.commandId,
   });
   assert.deepEqual(calls.map(call => call.path), ["/internal/enqueue"]);
-  assert.equal(calls[0].body.idempotencyKey, "idem_000000000000001");
+  assert.equal(calls[0].body.idempotencyKey, envelope.idempotencyKey);
   assert.match(calls[0].body.fingerprint, /^[a-f0-9]{64}$/);
   assert.equal(calls[0].body.action, "CREATE_DRAFT");
 });
@@ -252,6 +288,9 @@ test("private enqueue route treats a timestamp-refreshed retry as an idempotent 
 
   const retryNow = Date.now() + 1000;
   const retry = await enqueueEnvelope(ENQUEUE_SECRET, {
+    ownerApproval: first.ownerApproval,
+    draftId: first.draftId,
+    payload: first.payload,
     issuedAtMs: retryNow,
     expiresAtMs: retryNow + 60_000,
   });
@@ -264,7 +303,7 @@ test("private enqueue route treats a timestamp-refreshed retry as an idempotent 
   assert.equal(calls[0].body.fingerprint, calls[1].body.fingerprint);
 });
 
-test("private enqueue route returns 409 when an idempotency key is reused with changed content", async () => {
+test("private enqueue route rejects changed content against the persisted owner approval", async () => {
   const { env, calls } = configuration();
   const first = await enqueueEnvelope();
   const firstResponse = await worker.fetch(new Request("https://adapter.example.workers.dev/internal/bridge/enqueue", {
@@ -273,14 +312,16 @@ test("private enqueue route returns 409 when an idempotency key is reused with c
   assert.equal(firstResponse.status, 200);
 
   const changed = await enqueueEnvelope(ENQUEUE_SECRET, {
+    ownerApproval: first.ownerApproval,
+    draftId: first.draftId,
     payload: { to: "buyer@example.com", subject: "Changed draft", body: "Different body." },
   });
   const conflict = await worker.fetch(new Request("https://adapter.example.workers.dev/internal/bridge/enqueue", {
     method: "POST", body: JSON.stringify(changed),
   }), env);
-  assert.equal(conflict.status, 409);
-  assert.deepEqual(await conflict.json(), { error: "BRIDGE_IDEMPOTENCY_CONFLICT" });
-  assert.equal(calls.length, 2);
+  assert.equal(conflict.status, 400);
+  assert.deepEqual(await conflict.json(), { error: "BRIDGE_OWNER_APPROVAL_BINDING_INVALID" });
+  assert.equal(calls.length, 1);
 });
 
 test("private enqueue route rejects an invalid signature before touching the queue", async () => {
