@@ -125,3 +125,10 @@ test("ledger capacity stops before Gmail side effects", () => {
   assert.throws(() => h.context.abhExecuteCreateDraft_(h.command, { gmail: h.gmail }), /DRAFT_LEDGER_CAPACITY/);
   assert.equal(h.calls(), 0);
 });
+
+
+test("lock contention stops before Gmail side effects", () => {
+  const h = createHarness({ lockAvailable: false });
+  assert.throws(() => h.context.abhExecuteCreateDraft_(h.command, { gmail: h.gmail }), /DRAFT_EXECUTION_LOCK_UNAVAILABLE/);
+  assert.equal(h.calls(), 0);
+});
