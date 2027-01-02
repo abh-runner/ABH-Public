@@ -201,7 +201,7 @@ function abhExecuteCreateDraft_(command, dependencies) {
       ledger[command.commandId] = record;
       abhSaveDraftLedger_(properties, ledger);
       return {
-        status: "permanent_failure",
+        status: reconciliation.kind === "multiple" ? "permanent_failure" : "retryable_failure",
         result: { code: reconciliation.kind === "multiple"
           ? "DRAFT_MARKER_MULTIPLE_MATCHES"
           : reconciliation.kind === "incomplete"
@@ -246,7 +246,7 @@ function abhExecuteCreateDraft_(command, dependencies) {
       // still forces reconciliation on the next lease.
       try { abhSaveDraftLedger_(properties, ledger); } catch (_) {}
       return {
-        status: "permanent_failure",
+        status: "retryable_failure",
         result: { code: "DRAFT_CREATE_OUTCOME_INDETERMINATE" }
       };
     }
