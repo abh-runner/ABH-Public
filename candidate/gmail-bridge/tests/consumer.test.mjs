@@ -78,6 +78,7 @@ function createHarness({ action = "CREATE_DRAFT", lockAvailable = true, createAf
   } } };
   const context = vm.createContext({
     Utilities,
+    URL,
     Date: class extends Date { static now() { return clock; } },
     LockService: { getScriptLock: () => ({ tryLock: () => lockAvailable, releaseLock() {} }) },
     PropertiesService: { getScriptProperties: () => ({
@@ -228,12 +229,12 @@ test("ACK response lost after durable persistence does not re-run the command", 
 
 test("batch signature failure prevents every command side effect", async () => {
   const h = createHarness();
-  const broken = async (url, payload) => {
-    const result = await h.postJson(url, payload);
+  const broken = (url, payload) => {
+    const result = h.postJson(url, payload);
     if (new URL(url).pathname.endsWith("/poll")) return { ...result, commands: [] };
     return result;
   };
-  await assert.rejects(h.context.abhRunBridgePollCycle_({
+  assert.throws(() => h.context.abhRunBridgePollCycle_({
     origin: ORIGIN, secret: SECRET, postJson: broken, now: h.now,
     executionDependencies: { gmail: h.gmail, properties: h.context.PropertiesService.getScriptProperties(),
       lock: h.context.LockService.getScriptLock(), utilities: h.context.Utilities, now: h.now },
