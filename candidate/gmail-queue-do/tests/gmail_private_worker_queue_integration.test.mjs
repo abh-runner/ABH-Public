@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { webcrypto } from "node:crypto";
 import { env } from "cloudflare:workers";
 import worker from "../src/worker.mjs";
 import {
@@ -6,10 +7,12 @@ import {
   signEnqueueRequest,
   signPollRequest,
   verifyBatchResponse,
+  canonicalize,
 } from "../src/gmail_bridge_auth.mjs";
 
 const BRIDGE_SECRET = "synthetic-worker-queue-bridge-secret-32-bytes";
 const ENQUEUE_SECRET = "synthetic-worker-queue-enqueue-secret-32-bytes";
+const OWNER_APPROVAL_SECRET = "synthetic-worker-owner-approval-secret-32-bytes";
 const BASE = "https://gmail-adapter.integration.test";
 
 function testEnv(label) {
@@ -21,6 +24,7 @@ function testEnv(label) {
   return {
     GMAIL_BRIDGE_SECRET: BRIDGE_SECRET,
     GMAIL_ENQUEUE_SECRET: ENQUEUE_SECRET,
+    GMAIL_DRAFT_APPROVAL_SECRET: OWNER_APPROVAL_SECRET,
     GMAIL_COMMAND_QUEUE: binding,
   };
 }
@@ -45,13 +49,30 @@ async function post(environment, path, payload) {
 
 async function enqueueDraft(environment) {
   const now = Date.now();
+  const draftId = "lead-worker:" + "b".repeat(64);
+  const payload = { to: "buyer@example.com", subject: "Queue integration", body: "Synthetic test only." };
+  const digest = new Uint8Array(await webcrypto.subtle.digest("SHA-256", new TextEncoder().encode(payload.body)));
+  const bodyHash = Array.from(digest, byte => byte.toString(16).padStart(2, "0")).join("");
+  const approval = {
+    version: 1, draft_id: draftId, source_content_hash: "b".repeat(64), recipient: payload.to,
+    subject: payload.subject, body_sha256: bodyHash, approved_by: "owner-test",
+    approved_at: new Date(now - 1000).toISOString(), expires_at: new Date(now + 60 * 60 * 1000).toISOString(),
+  };
+  const key = await webcrypto.subtle.importKey("raw", new TextEncoder().encode(OWNER_APPROVAL_SECRET),
+    { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const raw = new Uint8Array(await webcrypto.subtle.sign("HMAC", key,
+    new TextEncoder().encode("ABH-GMAIL-DRAFT-APPROVAL-V1\n" + canonicalize(approval))));
+  const signature = Array.from(raw, byte => byte.toString(16).padStart(2, "0")).join("");
+  const idDigest = new Uint8Array(await webcrypto.subtle.digest("SHA-256",
+    new TextEncoder().encode(canonicalize(approval) + ":" + signature)));
+  const approvalId = Array.from(idDigest, byte => byte.toString(16).padStart(2, "0")).join("").slice(0, 32);
+  const commandDigest = new Uint8Array(await webcrypto.subtle.digest("SHA-256",
+    new TextEncoder().encode("abh-gmail-command-v1:" + approvalId)));
+  const commandId = Array.from(commandDigest, byte => byte.toString(16).padStart(2, "0")).join("").slice(0, 32);
   const envelope = await signEnqueueRequest({
-    commandId: id("command"),
-    idempotencyKey: id("idempotency"),
-    action: "CREATE_DRAFT",
-    payload: { to: "buyer@example.com", subject: "Queue integration", body: "Synthetic test only." },
-    issuedAtMs: now,
-    expiresAtMs: now + 60_000,
+    commandId, idempotencyKey: approvalId, action: "CREATE_DRAFT", draftId,
+    ownerApproval: { approvalId, approval, signature }, payload,
+    issuedAtMs: now, expiresAtMs: now + 60_000,
   }, ENQUEUE_SECRET);
   const result = await post(environment, "/internal/bridge/enqueue", envelope);
   expect(result.status).toBe(200);
