@@ -13,26 +13,21 @@ function abhBridgeConsumerFail_(code) {
 }
 
 function abhBridgeOrigin_(value) {
-  if (typeof value !== "string" || !value) throw abhBridgeConsumerFail_("BRIDGE_ORIGIN_INVALID");
-  let parsed;
-  try { parsed = new URL(value); } catch (_) { throw abhBridgeConsumerFail_("BRIDGE_ORIGIN_INVALID"); }
-  if (parsed.protocol !== "https:" || parsed.username || parsed.password ||
-      parsed.pathname !== "/" || parsed.search || parsed.hash || value !== parsed.origin) {
+  if (typeof value !== "string" ||
+      !/^https:\/\/[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?$/.test(value) ||
+      value.indexOf("..") >= 0 || value.indexOf(".-") >= 0 || value.indexOf("-.") >= 0) {
     throw abhBridgeConsumerFail_("BRIDGE_ORIGIN_INVALID");
   }
-  return parsed.origin;
+  return value;
 }
 
 function abhBridgePostJson_(url, payload, origin) {
   const expectedOrigin = abhBridgeOrigin_(origin);
-  let parsed;
-  try { parsed = new URL(url); } catch (_) { throw abhBridgeConsumerFail_("BRIDGE_URL_INVALID"); }
-  if (parsed.origin !== expectedOrigin || parsed.protocol !== "https:" ||
-      parsed.username || parsed.password || parsed.search || parsed.hash ||
-      ["/internal/bridge/poll", "/internal/bridge/ack"].indexOf(parsed.pathname) < 0) {
+  const allowed = [expectedOrigin + "/internal/bridge/poll", expectedOrigin + "/internal/bridge/ack"];
+  if (typeof url !== "string" || allowed.indexOf(url) < 0) {
     throw abhBridgeConsumerFail_("BRIDGE_URL_NOT_ALLOWED");
   }
-  const response = UrlFetchApp.fetch(parsed.toString(), {
+  const response = UrlFetchApp.fetch(url, {
     method: "post",
     contentType: "application/json",
     headers: { Accept: "application/json" },
