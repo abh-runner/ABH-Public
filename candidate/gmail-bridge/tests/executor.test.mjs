@@ -15,7 +15,7 @@ function signedBytes(bytes) {
 function unsignedBytes(bytes) {
   return Buffer.from(bytes.map(byte => byte & 0xff));
 }
-function createHarness({ createFails = false, foundDraft = false } = {}) {
+function createHarness({ createFails = false, foundDraft = false, lockAvailable = true } = {}) {
   const properties = new Map();
   let createCalls = 0;
   let draftHeaders = foundDraft ? [{ name: "X-ABH-Command-ID", value: "command_123456789012" }] : [];
@@ -50,7 +50,7 @@ function createHarness({ createFails = false, foundDraft = false } = {}) {
   const context = vm.createContext({
     Utilities,
     Date: class extends Date { static now() { return NOW; } },
-    LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock() {} }) },
+    LockService: { getScriptLock: () => ({ tryLock: () => lockAvailable, releaseLock() {} }) },
     PropertiesService: { getScriptProperties: () => ({
       getProperty: key => properties.has(key) ? properties.get(key) : null,
       setProperty: (key, value) => properties.set(key, value),
@@ -115,7 +115,7 @@ test("reusing a command ID with changed content is rejected", () => {
   assert.equal(h.calls(), 1);
 });
 
-test("ledger capacity and lock failures stop before Gmail side effects", () => {
+test("ledger capacity stops before Gmail side effects", () => {
   const h = createHarness();
   h.properties.set("ABH_GMAIL_DRAFT_EXECUTION_V1", JSON.stringify(Object.fromEntries(
     Array.from({ length: 80 }, (_, i) => ["command_" + String(i).padStart(16, "0"), {
