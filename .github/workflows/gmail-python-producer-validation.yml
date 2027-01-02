@@ -1,5 +1,5 @@
 name: Gmail Python producer validation
-# Re-run after final owner-approval source and test corrections.
+# Re-run after moving owner HMAC verification exclusively to the Worker.
 on:
   pull_request:
     branches:
