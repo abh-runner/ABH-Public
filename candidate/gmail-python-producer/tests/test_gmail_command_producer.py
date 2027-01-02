@@ -75,7 +75,6 @@ class GmailCommandProducerTests(unittest.TestCase):
         return GmailCommandProducer(
             "https://gmail-bridge.example.workers.dev",
             TEST_KEY,
-            approval_key=OWNER_KEY,
             transport=transport,
             now_ms=now_ms,
         )
@@ -140,7 +139,7 @@ class GmailCommandProducerTests(unittest.TestCase):
         with self.assertRaisesRegex(GmailProducerError, "approval_envelope_schema_invalid"):
             self.enqueue(producer, owner_approval=None)
         draft_id, approval = make_approval()
-        with self.assertRaisesRegex(GmailProducerError, "approval_signature_invalid"):
+        with self.assertRaisesRegex(GmailProducerError, "approval_id_mismatch"):
             self.enqueue(producer, owner_approval={**approval, "signature": "0" * 64})
         self.assertEqual(calls, [])
 
@@ -231,13 +230,12 @@ class GmailCommandProducerTests(unittest.TestCase):
             self.enqueue(self.producer(malformed))
         self.assertEqual(caught.exception.code, "response_invalid")
 
-    def test_environment_uses_separate_enqueue_and_owner_verifier_keys(self):
+    def test_environment_requires_only_enqueue_secret_not_owner_signing_key(self):
         from unittest.mock import patch
         calls = []
         values = {
             "ABH_GMAIL_BRIDGE_URL": "https://gmail-bridge.example.workers.dev",
             "ABH_GMAIL_ENQUEUE_SECRET": TEST_KEY,
-            "ABH_GMAIL_DRAFT_APPROVAL_HMAC_KEY": OWNER_KEY,
         }
         with patch.dict("os.environ", values, clear=True):
             producer = GmailCommandProducer.from_environment(
