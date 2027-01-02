@@ -296,7 +296,8 @@ def _cli(argv: list[str]) -> int:  # pragma: no cover - owner-run signer; never 
         ttl=timedelta(hours=args.ttl_hours),
         key=os.environ.get("ABH_GMAIL_DRAFT_APPROVAL_HMAC_KEY"),
     )
-    print("# approval_id: " + row["approval_id"])\n    print(approval_insert_sql(row))
+    print("# approval_id: " + row["approval_id"])
+    print(approval_insert_sql(row))
     return 0
 
 
