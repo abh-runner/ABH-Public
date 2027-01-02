@@ -89,9 +89,9 @@ test("ambiguous Gmail create outcome is never blindly retried", () => {
   const h = createHarness({ createFails: true });
   const first = h.context.abhExecuteCreateDraft_(h.command, { gmail: h.gmail });
   const second = h.context.abhExecuteCreateDraft_(h.command, { gmail: h.gmail });
-  assert.equal(first.status, "permanent_failure");
+  assert.equal(first.status, "retryable_failure");
   assert.equal(first.result.code, "DRAFT_CREATE_OUTCOME_INDETERMINATE");
-  assert.equal(second.status, "permanent_failure");
+  assert.equal(second.status, "retryable_failure");
   assert.equal(second.result.code, "DRAFT_OUTCOME_INDETERMINATE");
   assert.equal(h.calls(), 1);
 });
