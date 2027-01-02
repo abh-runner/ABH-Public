@@ -9,6 +9,7 @@ on:
       - ".github/workflows/gmail-bridge-validation.yml"
 permissions:
   contents: read
+# Keep the source-only Apps Script consumer syntax-checked with the protocol and executor.
 concurrency:
   group: gmail-bridge-validation
   cancel-in-progress: true
