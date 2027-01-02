@@ -31,5 +31,6 @@ jobs:
         run: |
           node --check --input-type=commonjs < candidate/gmail-bridge/Protocol.gs
           node --check --input-type=commonjs < candidate/gmail-bridge/Executor.gs
+          node --check --input-type=commonjs < candidate/gmail-bridge/Consumer.gs
       - name: Run Node and Apps Script-source protocol tests
         run: node --test candidate/gmail-bridge/tests/*.test.mjs
