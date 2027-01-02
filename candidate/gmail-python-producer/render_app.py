@@ -993,7 +993,7 @@ class Handler(BaseHTTPRequestHandler):
                         bool(os.environ.get("ABH_GMAIL_BRIDGE_URL", "").strip())
                         and len(os.environ.get("ABH_GMAIL_ENQUEUE_SECRET", "").encode("utf-8")) >= 32
                     ),
-                    "owner_approval_verifier_configured": len(os.environ.get("ABH_GMAIL_DRAFT_APPROVAL_HMAC_KEY", "").encode("utf-8")) >= 32,
+                    "owner_signature_verification_required": True,
                     "send_enabled": False,
                 },
                 "negotiation_messages_send_enabled": False,
