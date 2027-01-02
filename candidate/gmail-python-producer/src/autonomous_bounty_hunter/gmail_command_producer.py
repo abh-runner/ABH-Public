@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Callable, Mapping
 
-from .gmail_draft_approval import GmailDraftApprovalError, verify_approval_envelope
+from .gmail_draft_approval import GmailDraftApprovalError, validate_approval_envelope
 from urllib.parse import urlsplit, urlunsplit
 
 from .outbound_guard import OutboundBlocked, ensure_outbound_safe
@@ -146,7 +146,6 @@ class GmailCommandProducer:
         endpoint: str,
         secret: str,
         *,
-        approval_key: str,
         transport: Transport | None = None,
         timeout: float = 8.0,
         now_ms: Callable[[], int] | None = None,
@@ -160,10 +159,7 @@ class GmailCommandProducer:
             raise GmailProducerError("transport_invalid")
         if now_ms is not None and not callable(now_ms):
             raise GmailProducerError("clock_invalid")
-        if not isinstance(approval_key, str) or len(approval_key.encode("utf-8")) < 32:
-            raise GmailProducerError("approval_key_invalid")
         self._secret = secret.encode("utf-8")
-        self._approval_key = approval_key
         self._transport = transport or _urlopen_transport
         self._timeout = float(timeout)
         self._now_ms = now_ms or (lambda: time.time_ns() // 1_000_000)
@@ -177,12 +173,9 @@ class GmailCommandProducer:
     ) -> "GmailCommandProducer":
         endpoint = os.environ.get("ABH_GMAIL_BRIDGE_URL", "")
         secret = os.environ.get("ABH_GMAIL_ENQUEUE_SECRET", "")
-        approval_key = os.environ.get("ABH_GMAIL_DRAFT_APPROVAL_HMAC_KEY", "")
         if not endpoint or not secret:
             raise GmailProducerError("producer_not_configured")
-        if not approval_key:
-            raise GmailProducerError("approval_verifier_not_configured")
-        return cls(endpoint, secret, approval_key=approval_key, transport=transport, now_ms=now_ms)
+        return cls(endpoint, secret, transport=transport, now_ms=now_ms)
 
     @staticmethod
     def _validate_draft(recipient: str, subject: str, body: str) -> None:
@@ -215,10 +208,10 @@ class GmailCommandProducer:
         body: str,
         owner_approval: Mapping[str, object],
     ) -> GmailEnqueueReceipt:
-        """Queue one exact draft only when a persisted, signed owner approval verifies.
+        """Queue one exact draft with a structurally valid persisted approval.
 
-        The approval ID is also the queue idempotency key. Retrying the same
-        approval is safe; changing any bound draft/contact field is rejected.
+        The Worker cryptographically verifies the owner signature. The approval
+        ID is the queue idempotency key; retries reuse that same approval ID.
         """
         if not isinstance(draft_id, str) or not draft_id or len(draft_id) > 256:
             raise GmailProducerError("draft_id_invalid")
@@ -229,9 +222,8 @@ class GmailCommandProducer:
             now_value = self._now_ms()
             if isinstance(now_value, bool) or not isinstance(now_value, int) or now_value < 0:
                 raise GmailProducerError("clock_invalid")
-            approved = verify_approval_envelope(
+            approved = validate_approval_envelope(
                 dict(owner_approval),
-                key=self._approval_key,
                 draft_id=draft_id,
                 recipient=recipient,
                 subject=subject,
