@@ -1,4 +1,5 @@
 name: Gmail queue Durable Object validation
+# Runs the complete DO, private bridge, and Worker route integration suite.
 on:
   workflow_dispatch:
   pull_request:

@@ -215,6 +215,8 @@ async function handleBridge(request, env, operation) {
   } catch (error) {
     const rawCode = typeof error?.code === "string" ? error.code : "";
     const code = rawCode === "QUEUE_IDEMPOTENCY_CONFLICT" ? "BRIDGE_IDEMPOTENCY_CONFLICT"
+      : rawCode === "QUEUE_ACK_STALE_LEASE" ? "BRIDGE_ACK_STALE_LEASE"
+      : rawCode === "QUEUE_ACK_CONFLICT" ? "BRIDGE_ACK_CONFLICT"
       : /^BRIDGE_[A-Z0-9_]+$/.test(rawCode) ? rawCode : "BRIDGE_REQUEST_FAILED";
     const status = code === "BRIDGE_REQUEST_TOO_LARGE" ? 413
       : code === "BRIDGE_QUEUE_UNAVAILABLE" || code === "BRIDGE_SECRET_INVALID" ? 503
