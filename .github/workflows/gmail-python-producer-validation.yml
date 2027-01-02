@@ -1,5 +1,5 @@
 name: Gmail Python producer validation
-# Re-run after final owner-approval source sync.
+# Re-run after final owner-approval source and test corrections.
 on:
   pull_request:
     branches:
